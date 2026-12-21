@@ -70,10 +70,15 @@ export interface BandMap {
 export interface BandMapOptions {
   from?: number;
   to?: number;
-  scale?: "log" | "linear";
+  /** Evenly by octave (as we hear pitch), by the ear's critical bands (the middle gets more room), or by Hz. */
+  scale?: "log" | "bark" | "linear";
   /** dB per octave around 1 kHz. Music falls by about 3 dB per octave, so 3 makes bars even. */
   tilt?: number;
 }
+
+/** Critical bands of the ear (Traunmüller's formula), and back. */
+const bark = (hz: number) => (26.81 * hz) / (1960 + hz) - 0.53;
+const fromBark = (z: number) => (1960 * (z + 0.53)) / (26.28 - z);
 
 /** Where `count` bars between two frequencies lie in a spectrum. Build once, apply every frame. */
 export function createBandMap(count: number, bins: number, sampleRate: number, options: BandMapOptions = {}): BandMap {
@@ -84,10 +89,16 @@ export function createBandMap(count: number, bins: number, sampleRate: number, o
   const edges = new Float32Array(count + 1);
   const tilt = new Float32Array(count);
   const centers = new Float32Array(count);
-  const hz = (i: number) => (options.scale === "linear" ? from + ((to - from) * i) / count : from * Math.pow(to / from, i / count));
+  const lowest = bark(from);
+  const highest = bark(to);
+  const hz = (i: number) => {
+    if (options.scale === "linear") return from + ((to - from) * i) / count;
+    if (options.scale === "bark") return fromBark(lowest + ((highest - lowest) * i) / count);
+    return from * Math.pow(to / from, i / count);
+  };
   for (let i = 0; i <= count; i += 1) edges[i] = Math.min(bins, (hz(i) / nyquist) * bins);
   for (let i = 0; i < count; i += 1) {
-    centers[i] = options.scale === "linear" ? (hz(i) + hz(i + 1)) / 2 : Math.sqrt(hz(i) * hz(i + 1));
+    centers[i] = options.scale === "linear" ? (hz(i) + hz(i + 1)) / 2 : Math.sqrt(Math.max(1, hz(i)) * hz(i + 1));
     tilt[i] = perOctave * Math.log2(centers[i] / 1000);
   }
   return { count, bins, sampleRate, edges, tilt, centers };
@@ -113,7 +124,8 @@ export function applyBandMap(map: BandMap, spectrum: Float32Array, out: Float32A
       const end = Math.min(last, Math.ceil(hi) - 1);
       for (let j = Math.floor(lo); j <= end; j += 1) if (spectrum[j] > value) value = spectrum[j];
     }
-    out[i] = value <= 0 ? 0 : clamp01(value + map.tilt[i] + lift);
+    // Next to nothing stays next to nothing: the last 8 dB above the floor are lifted less and less.
+    out[i] = value > 0 ? clamp01(value + (map.tilt[i] + lift) * (value < 0.1 ? value * 10 : 1)) : 0;
   }
 }
 

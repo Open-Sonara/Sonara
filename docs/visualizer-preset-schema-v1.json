@@ -1384,6 +1384,9 @@
           "enum": [
             "gradient",
             "spectrum",
+            "waveform",
+            "spectrogram",
+            "meters",
             "aurora",
             "shader"
           ]
@@ -1614,6 +1617,25 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "style": {
+                    "title": "Drawn as",
+                    "default": "bars",
+                    "enum": [
+                      "bars",
+                      "blocks",
+                      "line",
+                      "area"
+                    ]
+                  },
+                  "layout": {
+                    "title": "Layout",
+                    "default": "vertical",
+                    "enum": [
+                      "vertical",
+                      "horizontal",
+                      "circle"
+                    ]
+                  },
                   "bars": {
                     "title": "Bars",
                     "default": 64,
@@ -1647,7 +1669,64 @@
                     "default": "bottom",
                     "enum": [
                       "bottom",
-                      "center"
+                      "center",
+                      "top"
+                    ]
+                  },
+                  "blocks": {
+                    "title": "Blocks",
+                    "description": "In a bar at full height",
+                    "default": 24,
+                    "type": "integer",
+                    "minimum": 4,
+                    "maximum": 64
+                  },
+                  "unlit": {
+                    "title": "Unlit blocks",
+                    "default": 0.08,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "thickness": {
+                    "title": "Line width",
+                    "description": "In thousandths of the picture’s height",
+                    "default": 5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 40
+                  },
+                  "fill": {
+                    "title": "Surface under the line",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "glow": {
+                    "title": "Glow of the line",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "mirror": {
+                    "title": "Mirrored",
+                    "default": "none",
+                    "enum": [
+                      "none",
+                      "middle",
+                      "edges"
+                    ]
+                  },
+                  "stereo": {
+                    "title": "Left and right",
+                    "default": "mix",
+                    "enum": [
+                      "mix",
+                      "side",
+                      "mirror",
+                      "opposite"
                     ]
                   },
                   "colors": {
@@ -1673,8 +1752,76 @@
                     "default": "bar",
                     "enum": [
                       "bar",
-                      "level"
+                      "level",
+                      "height"
                     ]
+                  },
+                  "fade": {
+                    "title": "Fades towards the foot",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "reflection": {
+                    "title": "Reflection",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "peaks": {
+                    "title": "Peaks stay for a moment",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "peak_color": {
+                    "title": "Color of the peaks",
+                    "default": "palette:text",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "peak_hold": {
+                    "title": "They stay",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 4
+                  },
+                  "peak_fall": {
+                    "title": "They fall in",
+                    "default": 1.4,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 6
+                  },
+                  "trails": {
+                    "title": "Trails",
+                    "description": "A faint copy that falls more slowly",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "radius": {
+                    "title": "Size of the circle",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.95
+                  },
+                  "arc": {
+                    "title": "Part of the circle",
+                    "default": 360,
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 360
+                  },
+                  "spin": {
+                    "title": "Turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -20,
+                    "maximum": 20
                   },
                   "range": {
                     "title": "Frequencies",
@@ -1684,12 +1831,604 @@
                     },
                     "$ref": "#/$defs/Band"
                   },
+                  "scale": {
+                    "title": "Spread",
+                    "default": "log",
+                    "enum": [
+                      "log",
+                      "bark",
+                      "linear"
+                    ]
+                  },
+                  "sensitivity": {
+                    "title": "Sensitivity",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -24,
+                    "maximum": 24
+                  },
+                  "tilt": {
+                    "title": "More of the high notes",
+                    "default": 3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 9
+                  },
+                  "floor": {
+                    "title": "Hides quiet sounds",
+                    "default": 0.25,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.8
+                  },
                   "fall": {
                     "title": "Falls back in",
                     "default": 0.8,
                     "type": "number",
                     "minimum": 0.05,
                     "maximum": 3
+                  },
+                  "smoothing": {
+                    "title": "Smoothing",
+                    "default": 0.02,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "blend": {
+                    "title": "Flows into its neighbors",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "ranges": {
+                    "title": "Colors and strength per range",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "r1": {
+                    "title": "Range 1",
+                    "default": {
+                      "from": 30,
+                      "to": 150
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r1_color": {
+                    "title": "Its color",
+                    "default": "palette:0",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r1_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "r2": {
+                    "title": "Range 2",
+                    "default": {
+                      "from": 150,
+                      "to": 700
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r2_color": {
+                    "title": "Its color",
+                    "default": "palette:1",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r2_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "r3": {
+                    "title": "Range 3",
+                    "default": {
+                      "from": 700,
+                      "to": 4000
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r3_color": {
+                    "title": "Its color",
+                    "default": "palette:2",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r3_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "r4": {
+                    "title": "Range 4",
+                    "default": {
+                      "from": 4000,
+                      "to": 16000
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r4_color": {
+                    "title": "Its color",
+                    "default": "palette:3",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r4_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "waveform"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Waveform",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "layout": {
+                    "title": "Layout",
+                    "default": "line",
+                    "enum": [
+                      "line",
+                      "circle",
+                      "xy"
+                    ]
+                  },
+                  "style": {
+                    "title": "Drawn as",
+                    "default": "line",
+                    "enum": [
+                      "line",
+                      "filled",
+                      "mirrored",
+                      "dots"
+                    ]
+                  },
+                  "stereo": {
+                    "title": "Left and right",
+                    "default": "mix",
+                    "enum": [
+                      "mix",
+                      "lanes",
+                      "overlay"
+                    ]
+                  },
+                  "height": {
+                    "title": "Height",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "thickness": {
+                    "title": "Line width",
+                    "description": "In thousandths of the picture’s height",
+                    "default": 4,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 40
+                  },
+                  "dots": {
+                    "title": "Dots",
+                    "default": 96,
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 256
+                  },
+                  "upright": {
+                    "title": "Mono stands upright",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "grid": {
+                    "title": "Grid",
+                    "description": "Divisions as on the glass of an oscilloscope",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "beam": {
+                    "title": "Like an electron beam",
+                    "description": "Brighter where the line moves slowly",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "afterglow": {
+                    "title": "Afterglow",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "color_by": {
+                    "title": "Colors run",
+                    "default": "along",
+                    "enum": [
+                      "along",
+                      "height"
+                    ]
+                  },
+                  "radius": {
+                    "title": "Size of the circle",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.95
+                  },
+                  "spin": {
+                    "title": "Turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -20,
+                    "maximum": 20
+                  },
+                  "span": {
+                    "title": "Shows",
+                    "default": 22,
+                    "type": "number",
+                    "minimum": 4,
+                    "maximum": 42
+                  },
+                  "trigger": {
+                    "title": "Stands still",
+                    "description": "Starts each picture where the wave rises",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "auto": {
+                    "title": "Quiet songs as large as loud ones",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "smooth": {
+                    "title": "Smooths the line",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "spectrogram"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Spectrogram",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "layout": {
+                    "title": "Layout",
+                    "default": "left",
+                    "enum": [
+                      "left",
+                      "down",
+                      "ring",
+                      "tunnel"
+                    ]
+                  },
+                  "seconds": {
+                    "title": "Shows the last",
+                    "default": 10,
+                    "type": "number",
+                    "minimum": 2,
+                    "maximum": 60
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "description": "From quiet to loud",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:bg"
+                      },
+                      {
+                        "at": 0.333333,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 0.666667,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:text"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "contrast": {
+                    "title": "Contrast",
+                    "default": 1.3,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "clear": {
+                    "title": "See-through where it’s quiet",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "radius": {
+                    "title": "Size of the hole",
+                    "default": 0.22,
+                    "type": "number",
+                    "minimum": 0.02,
+                    "maximum": 0.8
+                  },
+                  "labels": {
+                    "title": "Frequencies on the edge",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "range": {
+                    "title": "Frequencies",
+                    "default": {
+                      "from": 40,
+                      "to": 14000
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "scale": {
+                    "title": "Spread",
+                    "default": "log",
+                    "enum": [
+                      "log",
+                      "bark",
+                      "linear"
+                    ]
+                  },
+                  "rows": {
+                    "title": "Steps of frequency",
+                    "default": 256,
+                    "type": "integer",
+                    "minimum": 32,
+                    "maximum": 512
+                  },
+                  "sensitivity": {
+                    "title": "Sensitivity",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -24,
+                    "maximum": 24
+                  },
+                  "tilt": {
+                    "title": "More of the high notes",
+                    "default": 3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 9
+                  },
+                  "floor": {
+                    "title": "Hides quiet sounds",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.8
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "meters"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Meters",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "title": "Shows",
+                    "default": "needle",
+                    "enum": [
+                      "needle",
+                      "bar",
+                      "peaks",
+                      "loudness",
+                      "correlation",
+                      "balance"
+                    ]
+                  },
+                  "channels": {
+                    "title": "Left and right",
+                    "default": "both",
+                    "enum": [
+                      "both",
+                      "mix"
+                    ]
+                  },
+                  "upright": {
+                    "title": "Stands upright",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "thickness": {
+                    "title": "Thickness",
+                    "default": 0.09,
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 0.4
+                  },
+                  "blocks": {
+                    "title": "Blocks",
+                    "description": "0: one piece",
+                    "default": 48,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 120
+                  },
+                  "unlit": {
+                    "title": "Unlit part",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "labels": {
+                    "title": "Scale and numbers",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "zone": {
+                    "title": "Color of the loud end",
+                    "default": "#d8402c",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "face": {
+                    "title": "Face",
+                    "default": "#f1dfae",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "ink": {
+                    "title": "Writing",
+                    "description": "Darkened or lightened when it can’t be read on the face",
+                    "default": "#2b2016",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "needle": {
+                    "title": "Needle",
+                    "default": "#1d1512",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "frame": {
+                    "title": "Frame",
+                    "default": "#17181c",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "lamp": {
+                    "title": "Light behind the face",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "auto": {
+                    "title": "Set to the level of the song",
+                    "description": "Quiet songs move it as far as loud ones. The scale then has no numbers: they would be wrong.",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "reference": {
+                    "title": "0 VU is at",
+                    "default": -12,
+                    "type": "number",
+                    "minimum": -30,
+                    "maximum": 0
+                  },
+                  "hold": {
+                    "title": "Peaks stay",
+                    "default": 1.2,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "fall": {
+                    "title": "Falls by",
+                    "default": 12,
+                    "type": "number",
+                    "minimum": 4,
+                    "maximum": 60
                   }
                 }
               }
