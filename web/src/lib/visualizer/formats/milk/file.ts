@@ -72,12 +72,13 @@ const numberOf = (text: string | undefined): number | undefined => {
 };
 
 /** Tells a .milk file from anything else: it has at least one key of the format. */
-const looksRight = (entries: Entries): boolean => ["fdecay", "fgammaadj", "nwavemode", "zoom", "milkdrop_preset_version", "per_frame_1", "warp_1", "comp_1"].some((key) => entries.has(key));
+const KEYS = ["fdecay", "fgammaadj", "nwavemode", "zoom", "milkdrop_preset_version", "per_frame_init_1", "per_frame_1", "per_pixel_1", "per_vertex_1", "warp_1", "comp_1", "wavecode_0_enabled", "shapecode_0_enabled"];
+const looksRight = (text: string, entries: Entries): boolean => /^[\s\ufeff]*\[preset\d*\]/i.test(text) || KEYS.some((key) => entries.has(key));
 
 export function readMilk(text: string): ReadResult {
   if (text.length > MAX_FILE_BYTES) return { error: `The file is larger than ${MAX_FILE_BYTES / 1024} KB.` };
   const entries = entriesOf(text.replace(/\0/g, ""));
-  if (!looksRight(entries)) return { error: "This isn’t a MilkDrop preset." };
+  if (!looksRight(text, entries)) return { error: "This isn’t a MilkDrop preset." };
   const read = (key: string) => numberOf(entries.get(key));
 
   const values = valuesFrom(PRESET_VALUES, (spec) => read(spec.file));
@@ -131,7 +132,7 @@ export function compactMilk(text: string): string {
     else {
       const part = /^(wave|shape)code_\d+_(.+)$/.exec(key);
       const fallback = part ? parts.get(`${part[1][0]}_${part[2]}`) : defaults.get(key);
-      if (fallback === undefined ? /version|^mv_|^bmotion/.test(key) : numberOf(raw) !== fallback || key.startsWith("mv_")) out.push(`${key}=${raw.trim()}`);
+      if (fallback === undefined ? /version|^mv_|^bmotion/.test(key) : numberOf(raw) !== fallback || key.startsWith("mv_")) out.push(`${key}=${withoutComment(raw).trim()}`);
     }
   }
   return out.join("\n");
