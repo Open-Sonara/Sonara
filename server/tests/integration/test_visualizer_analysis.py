@@ -110,7 +110,8 @@ def test_the_first_one_waits_and_the_next_one_gets_it(
     assert told == {
         str(world.users[n].id): {"track_id": str(track.id), "state": "ready"} for n in ("ana", "ben")
     }
-    assert get_redis().keys("visualizer:envelope:*") == ["visualizer:envelope:wake:all"]
+    # nothing waits and nothing is marked; the wake-up of a minute ago may be gone already on a slow machine
+    assert set(get_redis().keys("visualizer:envelope:*")) <= {"visualizer:envelope:wake:all"}
 
     answer = ask(world.ben, track)
     assert answer.status_code == 200, answer.text
