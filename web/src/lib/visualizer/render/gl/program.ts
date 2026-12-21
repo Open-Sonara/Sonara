@@ -18,6 +18,14 @@ export class ShaderError extends Error {
   }
 }
 
+/** Something can't be shown here for a reason people should read. Never put an exception's own text into it. */
+export class Refusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Refusal";
+  }
+}
+
 interface Uniform {
   location: WebGLUniformLocation;
   /** For samplers. */
@@ -61,6 +69,10 @@ export class Program {
     this.gl.useProgram(this.handle);
     return this;
   }
+  /** The texture unit of a sampler, or −1: for what `t` can't bind (3D textures, sampler objects). */
+  unit(name: string): number {
+    return this.uniforms.get(name)?.unit ?? -1;
+  }
   has(name: string): boolean {
     return this.uniforms.has(name);
   }
@@ -77,6 +89,12 @@ export class Program {
   i(name: string, x: number): this {
     const u = this.uniforms.get(name);
     if (u) this.gl.uniform1i(u.location, x);
+    return this;
+  }
+  /** Two whole numbers. */
+  i2(name: string, x: number, y: number): this {
+    const u = this.uniforms.get(name);
+    if (u) this.gl.uniform2i(u.location, x, y);
     return this;
   }
   /** An array of vectors with `size` numbers each. */

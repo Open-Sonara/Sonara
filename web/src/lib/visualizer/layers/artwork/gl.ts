@@ -404,7 +404,8 @@ export class GlArtwork {
     const round = style === "square" || style === "record" ? (style === "record" ? 0.015 : params.num("rounding")) : 1;
     const wholeFlips = (style === "vinyl" || style === "cd") && state.change === "flip" && !state.cover.gentle && way < 1;
     if (wholeFlips) this.plane.yaw += way < 0.5 ? ease(way) * 180 : (ease(way) - 1) * 180;
-    planeMatrix(this.view, this.plane, aspect);
+    if (state.space) state.space.plane(this.view, this.plane);
+    else planeMatrix(this.view, this.plane, aspect);
 
     const glow = params.num("glow") * (0.72 + 0.28 * state.pulse);
     if (softB) {

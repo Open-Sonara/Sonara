@@ -37,7 +37,7 @@ export function createSignal(fftSize: number, stereo: boolean, sampleRate: numbe
 }
 
 /** Mean of the squared Blackman window (α = 0.16) that AnalyserNode uses: turns bin power back into signal power. */
-const WINDOW_POWER = 0.3046;
+export const WINDOW_POWER = 0.3046;
 const LN10_10 = Math.LN10 / 10;
 
 const clamp01 = (x: number) => (x > 0 ? (x < 1 ? x : 1) : 0);
@@ -70,10 +70,15 @@ export interface BandMap {
 export interface BandMapOptions {
   from?: number;
   to?: number;
-  scale?: "log" | "linear";
+  /** Evenly by octave (as we hear pitch), by the ear's critical bands (the middle gets more room), or by Hz. */
+  scale?: "log" | "bark" | "linear";
   /** dB per octave around 1 kHz. Music falls by about 3 dB per octave, so 3 makes bars even. */
   tilt?: number;
 }
+
+/** Critical bands of the ear (Traunmüller's formula), and back. */
+const bark = (hz: number) => (26.81 * hz) / (1960 + hz) - 0.53;
+const fromBark = (z: number) => (1960 * (z + 0.53)) / (26.28 - z);
 
 /** Where `count` bars between two frequencies lie in a spectrum. Build once, apply every frame. */
 export function createBandMap(count: number, bins: number, sampleRate: number, options: BandMapOptions = {}): BandMap {
@@ -84,10 +89,16 @@ export function createBandMap(count: number, bins: number, sampleRate: number, o
   const edges = new Float32Array(count + 1);
   const tilt = new Float32Array(count);
   const centers = new Float32Array(count);
-  const hz = (i: number) => (options.scale === "linear" ? from + ((to - from) * i) / count : from * Math.pow(to / from, i / count));
+  const lowest = bark(from);
+  const highest = bark(to);
+  const hz = (i: number) => {
+    if (options.scale === "linear") return from + ((to - from) * i) / count;
+    if (options.scale === "bark") return fromBark(lowest + ((highest - lowest) * i) / count);
+    return from * Math.pow(to / from, i / count);
+  };
   for (let i = 0; i <= count; i += 1) edges[i] = Math.min(bins, (hz(i) / nyquist) * bins);
   for (let i = 0; i < count; i += 1) {
-    centers[i] = options.scale === "linear" ? (hz(i) + hz(i + 1)) / 2 : Math.sqrt(hz(i) * hz(i + 1));
+    centers[i] = options.scale === "linear" ? (hz(i) + hz(i + 1)) / 2 : Math.sqrt(Math.max(1, hz(i)) * hz(i + 1));
     tilt[i] = perOctave * Math.log2(centers[i] / 1000);
   }
   return { count, bins, sampleRate, edges, tilt, centers };
@@ -113,7 +124,8 @@ export function applyBandMap(map: BandMap, spectrum: Float32Array, out: Float32A
       const end = Math.min(last, Math.ceil(hi) - 1);
       for (let j = Math.floor(lo); j <= end; j += 1) if (spectrum[j] > value) value = spectrum[j];
     }
-    out[i] = value <= 0 ? 0 : clamp01(value + map.tilt[i] + lift);
+    // Next to nothing stays next to nothing: the last 8 dB above the floor are lifted less and less.
+    out[i] = value > 0 ? clamp01(value + (map.tilt[i] + lift) * (value < 0.1 ? value * 10 : 1)) : 0;
   }
 }
 
@@ -198,6 +210,15 @@ export class AdaptiveGain {
   }
 }
 
+/** The gains of the three ranges and of the whole, as every source uses them. */
+export const createGains = () => ({ bass: new AdaptiveGain(0.12, 0.01), mid: new AdaptiveGain(0.09, 0.008), treble: new AdaptiveGain(0.025, 0.002), level: new AdaptiveGain(0.18, 0.012) });
+
+/** Where bass, mid and treble meet, Hz. */
+export const RANGES = { from: MIN_HZ, bass: 180, mid: 3500, to: MAX_HZ } as const;
+
+/** What to add to bands so that the song's loudest reach 0.92: from the loudest band lately. Never more than 24 dB. */
+export const liftFor = (top: number) => Math.max(-0.2, Math.min(0.3, 0.92 - top));
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The extractor
 
@@ -214,10 +235,9 @@ export class FeatureExtractor {
   private octaveOf: Float32Array = new Float32Array(0);
   private bins = 0;
   private sampleRate = 0;
-  private readonly bass = new AdaptiveGain(0.12, 0.01);
-  private readonly mid = new AdaptiveGain(0.09, 0.008);
-  private readonly treble = new AdaptiveGain(0.025, 0.002);
-  private readonly level = new AdaptiveGain(0.18, 0.012);
+  private readonly gains = createGains();
+  /** Multiplies how long bands and the centroid take to fall. */
+  smoothing = 1;
   private readonly loudness = new LoudnessMeter();
   private top = 0.78;
   private settling = 0;
@@ -244,10 +264,7 @@ export class FeatureExtractor {
   }
 
   reset(): void {
-    this.bass.reset();
-    this.mid.reset();
-    this.treble.reset();
-    this.level.reset();
+    for (const gain of Object.values(this.gains)) gain.reset();
     this.loudness.reset();
     this.top = 0.78;
     this.settling = 3;
@@ -257,10 +274,7 @@ export class FeatureExtractor {
   }
 
   soften(): void {
-    this.bass.soften();
-    this.mid.soften();
-    this.treble.soften();
-    this.level.soften();
+    for (const gain of Object.values(this.gains)) gain.soften();
     this.settling = Math.max(this.settling, 4);
   }
 
@@ -285,16 +299,16 @@ export class FeatureExtractor {
     this.samples(signal, frame, dt);
 
     const amplitude = (power: number) => Math.sqrt((2 * Math.max(0, power)) / WINDOW_POWER);
-    const bass = amplitude(this.between(30, 180));
-    const mid = amplitude(this.between(180, 3500));
-    const treble = amplitude(this.between(3500, 16_000));
+    const bass = amplitude(this.between(RANGES.from, RANGES.bass));
+    const mid = amplitude(this.between(RANGES.bass, RANGES.mid));
+    const treble = amplitude(this.between(RANGES.mid, RANGES.to));
     frame.bassRaw = amplitudeToLevel(bass);
     frame.midRaw = amplitudeToLevel(mid);
     frame.trebleRaw = amplitudeToLevel(treble);
-    frame.bass = this.bass.next(bass, dt);
-    frame.mid = this.mid.next(mid, dt);
-    frame.treble = this.treble.next(treble, dt);
-    frame.energy = this.level.next(frame.rms, dt);
+    frame.bass = this.gains.bass.next(bass, dt);
+    frame.mid = this.gains.mid.next(mid, dt);
+    frame.treble = this.gains.treble.next(treble, dt);
+    frame.energy = this.gains.level.next(frame.rms, dt);
 
     this.displayBands(frame, dt);
     this.centroid(frame, dt);
@@ -407,7 +421,7 @@ export class FeatureExtractor {
 
   private displayBands(frame: AnalysisFrame, dt: number): void {
     const rise = glide(dt, 0.015);
-    const fall = glide(dt, 0.12);
+    const fall = glide(dt, 0.12 * this.smoothing);
     let top = 0;
     for (let i = 0; i < BANDS; i += 1) {
       const lo = this.bandEdges[i];
@@ -420,9 +434,8 @@ export class FeatureExtractor {
       if (target > top) top = target;
     }
     if (this.settling > 0) this.settling -= dt;
-    // The lift aims at bands that reach 0.92 at the song's loudest; it never lifts more than 24 dB.
     if (top > 0.12) this.top += (top - this.top) * glide(dt, top > this.top ? 0.25 : this.settling > 0 ? 2 : 9);
-    frame.lift = Math.max(-0.2, Math.min(0.3, 0.92 - this.top));
+    frame.lift = liftFor(this.top);
   }
 
   private centroid(frame: AnalysisFrame, dt: number): void {
@@ -436,7 +449,7 @@ export class FeatureExtractor {
       weight += a;
     }
     const target = weight > 1e-5 ? sum / weight : 0;
-    frame.centroid += (target - frame.centroid) * glide(dt, 0.08);
+    frame.centroid += (target - frame.centroid) * glide(dt, 0.08 * this.smoothing);
   }
 }
 

@@ -2,24 +2,24 @@
  * Glow: the bright parts are taken out, made smaller step by step and added up again on the way back, so the light has
  * a sharp core and a wide, even falloff without a visible edge.
  */
-import type { EffectEnv, EffectInstance, EffectModule, Size } from "../../render/types";
+import { type FlatDraw, flatEffect, softCopy } from "../../render/effect-pass";
+import type { EffectEnv, EffectInstance, EffectModule } from "../../render/types";
 import type { Program } from "../../render/gl/program";
 import type { GlTexture, RenderTarget } from "../../render/gl/targets";
 import type { PARAMS } from "./spec";
 
 type P = typeof PARAMS;
 
-/** Weighted by 1/(1+brightness): single hot pixels would flicker in the small pictures. */
+/** Never more than twice as bright as white: single hot pixels would flicker in the small pictures. */
 const BRIGHT = `
 uniform sampler2D uSource;
 uniform float uThreshold;
 vec4 part(vec2 uv) {
   vec4 c = texture(uSource, uv);
   float l = max(c.r, max(c.g, c.b));
-  float knee = 0.12;
-  float over = clamp(l - uThreshold + knee, 0.0, 2.0 * knee);
-  float k = max(over * over / (4.0 * knee), l - uThreshold) / max(l, 1e-4);
-  return c * k / (1.0 + l);
+  // Squared: a lamp shines, a light wall hardly does, and there is no edge where it starts.
+  float over = max(l - uThreshold, 0.0) / (1.0 - uThreshold * 0.9);
+  return c / max(l, 1e-4) * over * over * 2.0 / (1.0 + over * over);
 }
 vec4 draw(vec2 uv) {
   vec2 s = 1.0 / vec2(textureSize(uSource, 0));
@@ -43,7 +43,7 @@ vec4 draw(vec2 uv) {
   vec4 w = texture(uWide, uv) * 4.0;
   w += (texture(uWide, uv + vec2(s.x, 0)) + texture(uWide, uv - vec2(s.x, 0)) + texture(uWide, uv + vec2(0, s.y)) + texture(uWide, uv - vec2(0, s.y))) * 2.0;
   w += texture(uWide, uv + s) + texture(uWide, uv - s) + texture(uWide, uv + vec2(s.x, -s.y)) + texture(uWide, uv + vec2(-s.x, s.y));
-  return mix(texture(uSource, uv), w / 16.0, uSpread);
+  return texture(uSource, uv) + w / 16.0 * uSpread;
 }
 `;
 const JOIN = `
@@ -52,8 +52,10 @@ uniform float uAmount;
 vec4 draw(vec2 uv) {
   vec4 c = texture(uSource, uv);
   vec4 g = texture(uGlow, uv) * uAmount;
-  // Screen, not plus: bright areas keep their shape instead of turning white.
-  vec3 light = g.rgb * (1.0 - clamp(c.rgb, 0.0, 1.0) * 0.75);
+  // Light keeps its color: around a pale blue lamp the haze is blue, not gray.
+  g.rgb = max(mix(vec3(luma(g.rgb)), g.rgb, 1.25), 0.0);
+  // Not simply added: what is bright itself keeps its color instead of turning white.
+  vec3 light = g.rgb * (1.0 - 0.75 * clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0));
   return vec4(c.rgb + light + grain() / 255.0 * g.a, max(c.a, clamp(max(g.r, max(g.g, g.b)), 0.0, 1.0)));
 }
 `;
@@ -62,6 +64,7 @@ const LEVELS = 6;
 
 class Glow implements EffectInstance {
   active = true;
+  private readonly levels: RenderTarget[] = [];
 
   constructor(
     private readonly env: EffectEnv<P>,
@@ -79,7 +82,8 @@ class Glow implements EffectInstance {
     const { params, gl } = this.env;
     const scope = gl!;
     const { pool } = scope.context;
-    const levels: RenderTarget[] = [];
+    const { levels } = this;
+    levels.length = 0;
     let { width, height } = output;
     let source = input;
     for (let i = 0; i < LEVELS; i += 1) {
@@ -94,7 +98,10 @@ class Glow implements EffectInstance {
       source = target.texture;
       if (Math.min(width, height) <= 6) break;
     }
-    const spread = 0.35 + 0.55 * params.num("radius");
+    // What a wider level adds to the next finer one, and the sum of them all, so reach doesn't change the strength much.
+    const spread = 0.55 + 0.6 * params.num("radius");
+    let sum = 1;
+    for (let i = 1; i < levels.length; i += 1) sum += spread ** i;
     for (let i = levels.length - 2; i >= 0; i -= 1) {
       const target = pool.take(levels[i].width, levels[i].height);
       this.up.use().t("uSource", levels[i].texture).t("uWide", levels[i + 1].texture).f("uSpread", spread);
@@ -102,9 +109,9 @@ class Glow implements EffectInstance {
       pool.give(levels[i]);
       levels[i] = target;
     }
-    this.join.use().t("uSource", input).t("uGlow", levels[0].texture).f("uAmount", params.num("amount") * 2.2);
+    this.join.use().t("uSource", input).t("uGlow", levels[0].texture).f("uAmount", (params.num("amount") * 3) / sum ** 0.8);
     scope.draw(this.join, output);
-    for (const target of levels) pool.give(target);
+    for (let i = 0; i < levels.length; i += 1) pool.give(levels[i]);
   }
 
   dispose(): void {
@@ -113,58 +120,24 @@ class Glow implements EffectInstance {
 }
 
 /** Without WebGL: smaller copies, drawn large again and added. No threshold: contrast comes from multiplying the copy with itself. */
-class Glow2d implements EffectInstance {
-  active = true;
-  private readonly small: HTMLCanvasElement[] = [];
-
-  constructor(private readonly env: EffectEnv<P>) {}
-
-  update(): void {
-    this.active = this.env.params.num("amount") > 0.001;
-  }
-
-  draw2d(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, { width, height }: Size): void {
-    ctx.drawImage(source, 0, 0);
-    const amount = this.env.params.num("amount");
-    const reach = this.env.params.num("radius") > 0.5 ? 3 : 2;
-    let from: HTMLCanvasElement = source;
-    for (let i = 0; i < reach; i += 1) {
-      const canvas = (this.small[i] ??= document.createElement("canvas"));
-      const w = Math.max(2, Math.round(width / 4 ** (i + 1)));
-      const h = Math.max(2, Math.round(height / 4 ** (i + 1)));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      const c = canvas.getContext("2d");
-      if (!c) return;
-      c.clearRect(0, 0, w, h);
-      c.imageSmoothingQuality = "medium";
-      c.drawImage(from, 0, 0, w, h);
-      if (i === 0) {
-        c.globalCompositeOperation = "multiply";
-        c.drawImage(canvas, 0, 0);
-        c.globalCompositeOperation = "source-over";
-      }
-      from = canvas;
-    }
-    ctx.globalCompositeOperation = "lighter";
-    ctx.imageSmoothingQuality = "medium";
-    ctx.globalAlpha = Math.min(1, amount * 0.4);
-    for (let i = 0; i < reach; i += 1) ctx.drawImage(this.small[i], 0, 0, width, height);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "source-over";
-  }
-
-  dispose(): void {
-    for (const canvas of this.small) canvas.width = canvas.height = 0;
-    this.small.length = 0;
-  }
-}
+const flat: FlatDraw<P> = (to, source, { width, height }, { params, scratch }) => {
+  to.drawImage(source, 0, 0);
+  const near = softCopy(scratch, 0, source, 4);
+  const own = scratch.keep(1, near.width, near.height);
+  own.globalCompositeOperation = "multiply";
+  own.drawImage(near, 0, 0);
+  const wide = softCopy(scratch, 2, near, 4);
+  to.globalCompositeOperation = "lighter";
+  to.imageSmoothingQuality = "medium";
+  to.globalAlpha = Math.min(1, params.num("amount") * 0.4);
+  to.drawImage(near, 0, 0, width, height);
+  to.drawImage(wide, 0, 0, width, height);
+  if (params.num("radius") > 0.5) to.drawImage(softCopy(scratch, 4, wide, 2), 0, 0, width, height);
+};
 
 export const create: EffectModule["create"] = async (plain) => {
   const env = plain as unknown as EffectEnv<P>;
-  if (!env.gl) return new Glow2d(env);
+  if (!env.gl) return flatEffect<P>(plain, { active: (params) => params.num("amount") > 0.001, flat });
   const { gl } = env;
   const programs = await Promise.all([BRIGHT, DOWN, UP, JOIN].map((body) => gl.program(body)));
   return new Glow(env, programs[0], programs[1], programs[2], programs[3]);

@@ -84,6 +84,16 @@ A frame: the hub fills the analysis frame, the stage applies the person's intens
 
 An effect is the same in `effects/<type>/{spec,effect}.ts`. A transition is a GLSL function `vec4 transition(vec2 uv, float t)` and a Canvas 2D version in `transitions/<id>.ts`.
 
+### Effects
+
+Most effects are a fragment shader over the picture: `passEffect({ fragment, active?, flat? })` in `render/effect-pass.ts` makes the module. The fragment defines `vec4 effect(vec2 uv)` and reads the picture with `source(uv)` (`sourceMirrored(uv)` past the edges); the effect's parameters arrive as `u_<key>`, `uPhase` runs with a parameter `speed`. `active(params)` says when it does nothing at all (amount 0), so it costs nothing then. `flat` is the Canvas 2D version; `flatEffect` gives it `Scratch` (canvases kept between frames, `get` cleared, `keep` as left) and `softCopy` (a blur by halving, which Canvas 2D can do quickly everywhere). Effects with passes of their own (bloom, blur, light rays, echo) write an `EffectInstance` by hand. Quality decides what runs: Low keeps effects up to cost 10, Battery and Minimal none.
+
+### Transitions
+
+`transitions/<id>.ts` exports `fragment` (`vec4 transition(vec2 uv, float t)` with `from(uv)`, `to(uv)`, the palette and the cover) and `draw2d(ctx, from, to, t, size, scene)`: `t` is eased already, `scene` (`TransitionScene`) has the palette, the cover and a seed that changes with each transition. `draw2d` leaves the context as it found it. On Battery, Minimal and Low the old scene is frozen into a still picture, so two scenes never draw at once; with reduced motion every transition is a fade of 1–1.5 s.
+
+`stage.show(doc, { transition, at })`: `at: "beat"` waits for the next beat (at most `BEAT_WAIT_S`, nothing when paused) and stretches the transition to whole beats (`onBeats`); `at: "track"` waits until the song changes (`TRACK_WAIT_S` at most). A later `show` replaces one that waits.
+
 ### Values in the list
 
 - `flash` (0–1): how much a jump over the whole range changes the brightness of the whole picture. The accessibility floor is worked out from it, so be honest.
@@ -92,6 +102,8 @@ An effect is the same in `effects/<type>/{spec,effect}.ts`. A transition is a GL
 - `flashing`, `motion`: with default values and no connections.
 - `rebuild`: parameters that start the layer again when edited (code, what is loaded). All others are read every frame.
 - `animatable: false`: connections can't move it.
+- `links`: ready-made connections an editor offers as one switch each ("Bass → size"). `withLink` (`scene/links.ts`) writes them into the scene as ordinary connections, so presets never depend on them.
+- `software: false`: too heavy where WebGL is drawn by the processor (`caps.software`). There the preset's `fallback` scene is drawn, if it has one.
 - `show_if`, `advanced`, `group`: for editors.
 
 ## The song, its words and its pictures
@@ -111,10 +123,25 @@ Layers that show text and covers build on `layers/shared/`:
 | `plane.ts` | A flat thing in space seen by a camera in front of the picture (lyrics "in space") |
 
 `ctx.wall` is real time, also while the picture stands still (text that comes and goes); `ctx.dt` stops. A stage at rest looks every 400 ms whether the position moved (a seek while paused) or a layer's `outdated()` says it shows something that isn't true any more (a clock), and draws once.
+### Bars, lines and meters
+
+`layers/shared/` is the kit of the spectrum and waveform layers, for any layer that draws bars or lines: `shapes.ts` describes them as lists of numbers (`Boxes`, `Path`, `Ground`), `shapes-gl.ts` and `shapes-2d.ts` draw the same lists, so both backends look alike. `afterglow.ts` keeps a fading picture (`Afterglow` with a float target, `Afterglow2d` on a canvas, where eight bits leave a faint veil at long afterglows). `layers/spectrogram/history.ts` keeps the last seconds of a spectrum as a texture of columns, written one column at a time with `GlScope.patch`. `shapes-2d.ts` hands the canvas whole quarter pixels (a number that isn't whole becomes an object on its way into the canvas, in every call) and draws the glow of a long line with at most 240 points; where the quality has no effects (Minimal), 2D layers leave out glow and reflections, which cost most on a processor.
+
+Frequency ranges: a mapping with the source `band` reads its own range in Hz. `scene/ranges.ts` gives editors a layer's ranges (`rangesOf`: a spectrum's whole range and its colored ranges, or the usual ones) and makes a connection from one of them to a number (`connect`).
+
+Meters (`layers/meters/`) keep to their standards: a VU needle reaches 99 % of a step in 300 ms and overshoots by 1–1.5 %, the peak meter falls by so many dB a second, 0 dBFS is a full-scale sine. Numbers are only written where they are true: with "Set to the level of the song" the VU scale has none. Without the waveform (stored or remote analysis) left and right are worked out from level, balance and width.
+
+## Where the analysis comes from
+
+The hub tries `live`, then `remote`, then `stored`; `demo` only when forced. A source that gives nothing (a video plays elsewhere, iOS without Web Audio, a context that never started, or all zeros for two seconds while music plays) gives way to the next, and `hub.why()` (`analysis/why.ts`) says why in a sentence with a code. Smoothing is by time, not by frames: the same at 24 and 144 frames a second, and `analysisOf(quality)` gives each profile its FFT size, rate and smoothing.
+
+## The lightweight picture
+
+`render/lite.ts` has no canvas: the cover, the title and 24 bars that change only their CSS transform, over a gradient of the preset's colors that turns slowly. With the backend "auto" it is chosen for Battery saver and where neither WebGL 2 nor WebGL works on a graphics card (`liteReason`); `stage.status.lite` then says why. A backend the person chose is always tried first.
 
 ## Add a preset
 
-`presets/<id>.ts` with `export default definePreset({ … })`, one line in `presets/index.ts`, then the export and `lab.mjs previews --preset <id>` for its picture in `public/visualizer/`. Only write what differs from the defaults. A test fails when `normalize` has to correct anything, when it has fewer than 3 or more than 6 controls, or when it is `strong`.
+`presets/<id>.ts` with `export default definePreset({ … })`, one line in `presets/index.ts`, then the export and `lab.mjs previews --preset <id>` for its picture in `public/visualizer/` (the second: `preview-times.mjs`). Only write what differs from the defaults. A test fails when `normalize` has to correct anything, when it has fewer than 3 or more than 6 controls, or when it is `strong`. A preset whose picture needs WebGL brings a `fallback` scene for Canvas 2D. Look at it without sound (`--signal silence`: calm, but not frozen), with light, dark and no cover, with the cover's colors (`--palette artwork`), on a phone (`--size 360x640`) and on the processor (`--software --quality minimal`), and `bench` it: "limiter on" 0 %.
 
 ## Shaders
 
@@ -133,13 +160,48 @@ The body defines `vec4 draw(vec2 uv)`: `uv` runs 0–1 from the bottom left, the
 
 These names are part of the preset format: presets with code of their own rely on them. They can be added to, not changed.
 
+### Code of one's own (the layer `shader`)
+
+The layer `shader` takes a whole program in its parameter `code` and tells by itself what kind it is: a `mainImage` is Shadertoy (`formats/shadertoy.ts`), a leading `/*{ JSON }*/` is ISF (`formats/isf.ts`), anything else is Sonara's own, as above (`vec4 draw(vec2 uv)`). On top of the header:
+
+- `band(i)` (32 bands, 0–1), `decay(seconds)` (what is left of something after this frame), `previous(uv)` (this picture one frame ago).
+- `#pragma pass <name> <size>` … `#pragma pass main`: up to four passes; each reads the others and its own last frame as `uniform sampler2D <name>`. `#pragma common` holds what all passes share. `#pragma vertex <columns> <rows>` with `vec4 place(vec2 uv)` draws a grid of triangles; `vData` goes from there to `draw`.
+- Values the code asks for: `uniform float twist; // "Twist" 0..4 = 1.5`. Also `int` (a range, or choices `A | B | C = 1`), `bool`, `vec2`, `vec3`/`vec4` colors (`= palette:1`, `= #ff8800`), `sampler2D` gradients and pictures (`= cover`). They become controls; the document keeps them in the layer's fixed places (`p1`–`p12` as 0–1, `color_a`–`color_d`, `colors`, `image`, `image_b`), so a preset stays data the server can check. `@p3` at the end of the comment keeps a value in its place when others are added in front. At most 16.
+- Shadertoy: `iTime`, `iResolution`, `iMouse`, `iFrame`, `iDate`, `iChannel0–3` (`#pragma iChannel1 audio | cover | noise | image | last | none | <pass>`; without one: sound, the cover, noise, noise). ISF: inputs become values, `audio`/`audioFFT` the sound, `PASSES` passes, `IMG_NORM_PIXEL` and the like work.
+- Checked before compiling (`scene/shader-check.ts`): no loops without an end in Sonara's own (foreign code gets a guard), no names of GLSL's reserved words, bounded arrays, a size measured on small pictures first (`layers/shader/probe.ts`): code too heavy for the device is drawn at less resolution, down to a quarter, or refused with the reason. Shader text never goes into logs or events.
+
+Presets made of code use `presets/code.ts`: `codeLayer(id, code)` reads the declared values and gives the layer with their start values, `path(name)`, `move(source, name, min, max)` and `target(name, min, max)` in the code's own units. Read the levels through connections (they have attack and release) rather than `uBass` and the like directly when they move a large part of the picture: the raw values change every frame and the limiter would rightly hold them back.
+
 ## Colors and coordinates
 
 Colors are mixed as sRGB, premultiplied, in 16-bit float targets, with grain in the last pass against bands. Palettes and gradients are interpolated in OKLab. Positions run −1…1 from the center with y up; rotation is clockwise in degrees.
 
+## MilkDrop presets
+
+`formats/milkdrop.ts` and `formats/butterchurn.ts` turn a `.milk` file (MilkDrop 1 and 2) or a preset of the packs converted for Butterchurn (JSON) into a preset with one `milkdrop` layer. The original text is that layer's `preset` parameter, and the export gives it back unchanged. Reading, equations and shaders are in `formats/milk/`, the drawing in `layers/milkdrop/`.
+
+- Equations become functions over one `Float64Array` per pool (`program.ts`). Each writes its result into a place of that array instead of returning it, so no number is wrapped into an object. A frame has 3 million steps, buffers only take the pages that are written (32 MB in all), and every value written is a finite number.
+- Shaders (HLSL of ps_2 and ps_3, or the GLSL of the converted packs) are translated to GLSL ES 3.00 by `formats/milk/shader/`, with limits for size, loops and textures. What can't be translated is left out, and the import says so: `compatibility` is `full`, `partly` or `none`.
+- Inside the layer MilkDrop's own conventions apply: per-pixel y counts from the top, wave and shape y from the bottom; `bass`, `mid` and `treb` are relative to their own average (1 is as usual) and never mixed with Sonara's 0–1 values; x / 0 is 0, in shaders too, as on Direct3D 9.
+- The feedback runs in `rgb10a2` targets (`scope.pingPong({ format: "rgb10a2" })`): nearer to the 8 bits presets were made with than 16-bit floats, with less banding than 8 bits.
+- Pictures a preset names aren't loaded. The cover stands in until somebody chooses pictures with the image controls.
+
+## 3D
+
+A layer with `group: "3d"` in its spec gives the scene a camera: `render/gl3d/camera.ts` is loaded with the first such layer, and from then on every layer's `ctx.space` (`Space` in `render/types.ts`) holds view, projection, eye and field of view of the frame. Without one `ctx.space` is `undefined`.
+
+- **World**: y up, the camera looks along −z, one unit is the camera's distance / 6. Everything is drawn into the layer's own target with `target.depth: true`; layers don't share depth.
+- **Camera** (`scene.camera`, keys in `CAMERA_PARAMS`): `still`, `sway`, `orbit`, `fly` (7 units a second at speed 1), `curve` (`curveAt`, the same in GLSL as `CURVE_GLSL`), `dolly`; `fov` (of the shorter side, so tall pictures see as much across as wide ones see up), `distance`, `height`, `turn`, `tilt`, `speed`, `sway`, `shake`, `look` (pointer), `ease` (seconds every change glides). A new mode crossfades from where the camera is. Reduced motion: shake off, sway × 0.15, movement × 0.15² on top of the slower time, so the camera all but stands.
+- **Text and pictures in space**: `ctx.space.plane(out, { x, y, z, yaw, pitch, roll, scale })` gives the matrix for a flat thing in picture units (1 = half the picture's height). At z = 0 without angles it is exactly where the 2D picture would be. It follows only the camera's small turns, so what is on it stays readable.
+- **Kit** (`render/gl3d/`): `math.ts` (matrices into arrays you keep, `project`, `approach`, `drift`, `hash2` = GLSL `hash(vec2)`, `memo`/`renew` for cache checks without keys), `mesh.ts` (grid, box, sphere, torus, extrude, polygon; `segmentsFor(detail3d, …)`), `gpu.ts` (attribute locations, instances, `uploadMesh`, `drawMesh`, `solid`/`glowing` states), `light.ts` (`LIGHT_GLSL`: sun, sky and ground light, four point lights, GGX, fog into the environment, `rayAt`, `environment`; `Lights` fills it from the palette), `history.ts` (the spectrum of the last 128 moments as a texture).
+- **Layers**: `terrain` (lines, land or points, the music's history as ridges, sun, water), `city`, `tunnel` (a tube along the curve), `objects` (solids in arrangements with materials, cover and floor), `particles3d` (up to 60 000, shared with the quality's particle budget). Each has a Canvas 2D version that keeps its idea and uses the same camera.
+- **Scale with** `ctx.quality.detail3d` (segments, rows, passes) and `ctx.quality.particles`; turn multisampling on with `target.samples` only from Balanced up.
+
 ## Safety
 
-- The flash limiter (`render/safety.ts`, `safety-gl.ts`) measures 32 × 18 areas. Where a larger area changes its brightness (or turns red) by 0.1 or more, back and forth, about three times a second, it lets the brightness change slowly only. `full` turns it off, on a person's own device and after a warning.
+- The flash limiter (`render/safety.ts`, `safety-gl.ts`) measures 32 × 18 areas. Where a larger area changes its brightness (or turns red) by 0.1 or more, back and forth, about three times a second, it lets the brightness change slowly only. Red is `(R − G − B) × 1.6` in linear light; it is cut off at 0 only after mixing, because the red of a mix of red and blue falls twice as fast as the mix. Each cell keeps what the strictest of its neighbors needs where the picture reads the cells smoothly, or the edge of a held area would flash. In Canvas 2D the held picture is mixed in screen values, and the limiter works out its mix for that.
+- `reduced`: every area changes by at most 0.3 per second, flashing or not, so nothing reaches a flash at all. `full` turns the limiter off, on a person's own device and after a warning. Displays (`StageOptions.shared`), overlays (transparent stages) and recordings (`stage.stream()`, while its video is live) keep it whatever the person chose (`seenByOthers`).
+- `node scripts/visualizer-lab/safety.mjs [--quick]` is the proof: pictures that flash on purpose at 2–15 Hz (whole, a quarter, red against blue), in both backends, as overlay, display, recording and during transitions, are read back from the canvas and counted by a checker of their own (WCAG 2.2's definitions). It fails with more than 3 flashes in a second, or any with `reduced`, and compares the built-in presets with and without the limiter.
 - A preset that sets it off looks held back. `lab.mjs bench` has a column "limiter on"; it must be 0 % for everything that comes with Sonara. The usual reason is something bright that falls back to nothing between two hits: let it fall slower.
 - `accessibilityFloor` works out the least a preset must say about flashing and motion. The server does the same; both are held to `server/tests/data/visualizer_floor.json`. Change the rule in all three places together.
 - Reduced motion: time runs at 0.35, `ctx.motion` is 0.15, transitions fade, and a wild preset nobody asked for is one still picture.
@@ -162,8 +224,12 @@ node scripts/visualizer-lab/lab.mjs shot --preset aurora --at 5,9,30 --size 360x
 node scripts/visualizer-lab/lab.mjs sheet --cover light --palette artwork
 node scripts/visualizer-lab/lab.mjs bench --backend webgl2,canvas2d --quality balanced --where
 node scripts/visualizer-lab/lab.mjs shot --file x.json --signal silence --set layers.a.params.size=0.9
+node scripts/visualizer-lab/lab.mjs sheet --preset spectrum --signal nothing --stored
 ```
 
+`--signal` takes the made-up song (default), `silence`, `nothing` (no analysis at all), `sweep`, `clicks`, the pieces of `analysis/testing.ts` (`floor`, `waltz`, `ambient` …) or an audio file; `--stored` turns it into the server's analysis of a file, without waveform and stereo.
+
 Pictures go to `visualizer-lab-out/` (not in git). `--software` draws on the processor, as a computer without a graphics card does. `--lyrics words|lines|plain|rtl|cjk|gaps|estimated|none` chooses the sample song's words, `--video` gives it a made-up video, `--change 8 --next dark` starts the next song at second 8 with a dark cover.
+
 
 Tests use strict stand-ins for the contexts (`render/testing.ts`): a NaN, a texture read while it's drawn into, or an object that is not freed fails them. `new StageBench()` is a stage on a clock the test moves.

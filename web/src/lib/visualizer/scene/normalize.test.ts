@@ -145,7 +145,8 @@ function random(seed: number) {
   return { next, int: (n: number) => Math.floor(next() * n), of: <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] };
 }
 
-const NONSENSE: unknown[] = [null, undefined, true, false, 0, -1, 1e308, NaN, Infinity, -0, 0.1 + 0.2, "", " ", "__proto__", "constructor", "layers.bars.opacity", "a".repeat(5000), "\ud800", "🎵".repeat(60), "\u0000\u2028", [], {}, [[]], [null], { at: 1 }, "palette:9", "#12345", "#ABCDEF", "asset:../../x", "bars", "effects.0.amount", "effects.9.amount", "gradient", "shader", "beat", "output", "strong", { __proto__: null, toString: 1 }];
+// Fresh objects every time: mutations change what they're given, and shared ones would grow from one document to the next.
+const nonsense = (): unknown[] => [null, undefined, true, false, 0, -1, 1e308, NaN, Infinity, -0, 0.1 + 0.2, "", " ", "__proto__", "constructor", "layers.bars.opacity", "a".repeat(5000), "\ud800", "🎵".repeat(60), "\u0000\u2028", [], {}, [[]], [null], { at: 1 }, "palette:9", "#12345", "#ABCDEF", "asset:../../x", "bars", "effects.0.amount", "effects.9.amount", "gradient", "shader", "beat", "output", "strong", { __proto__: null, toString: 1 }];
 
 type Place = { parent: Record<string | number, unknown>; key: string | number };
 
@@ -191,7 +192,7 @@ function mutate(doc: unknown, rng: ReturnType<typeof random>): void {
       if (typeof parent[key] === "string") parent[key] = `${parent[key]}${rng.of(["", ".", " ", "2", "Ä"])}`.slice(rng.int(3));
       break;
     default:
-      parent[key] = rng.of(NONSENSE);
+      parent[key] = rng.of(nonsense());
   }
 }
 

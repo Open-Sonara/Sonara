@@ -32,7 +32,7 @@ export interface QualitySettings {
 }
 
 export const PROFILES: Record<Exclude<ProfileId, "off" | "custom">, QualitySettings> = {
-  battery: { maxFps: 24, scale: 0.5, maxRatio: 1, maxPixels: 500_000, particles: 800, textureSize: 512, shaderSteps: 0.35, effects: 0, fftSize: 1024, analysisRate: 24, antialias: false, detail3d: 0.25, liveTransitions: false },
+  battery: { maxFps: 24, scale: 0.5, maxRatio: 1, maxPixels: 500_000, particles: 800, textureSize: 512, shaderSteps: 0.35, effects: 0, fftSize: 2048, analysisRate: 24, antialias: false, detail3d: 0.25, liveTransitions: false },
   minimal: { maxFps: 30, scale: 0.6, maxRatio: 1, maxPixels: 700_000, particles: 1500, textureSize: 512, shaderSteps: 0.45, effects: 0, fftSize: 2048, analysisRate: 30, antialias: false, detail3d: 0.35, liveTransitions: false },
   low: { maxFps: 30, scale: 0.75, maxRatio: 1.25, maxPixels: 1_000_000, particles: 5000, textureSize: 1024, shaderSteps: 0.6, effects: 1, fftSize: 2048, analysisRate: 30, antialias: false, detail3d: 0.5, liveTransitions: false },
   balanced: { maxFps: 60, scale: 1, maxRatio: 1.5, maxPixels: 2_100_000, particles: 20_000, textureSize: 1024, shaderSteps: 0.85, effects: 2, fftSize: 4096, analysisRate: 60, antialias: true, detail3d: 0.75, liveTransitions: true },
@@ -42,7 +42,7 @@ export const PROFILES: Record<Exclude<ProfileId, "off" | "custom">, QualitySetti
 
 export const PROFILE_LIST: readonly { id: ProfileId; label: string; help: string }[] = [
   { id: "off", label: "Off", help: "No pictures on this device" },
-  { id: "battery", label: "Battery saver", help: "24 frames a second at half the resolution, no effects" },
+  { id: "battery", label: "Battery saver", help: "The cover, the title and a few bars that move. Presets only where another way of drawing is chosen" },
   { id: "minimal", label: "Minimal", help: "For very old or weak devices" },
   { id: "low", label: "Low", help: "30 frames a second, few effects" },
   { id: "balanced", label: "Balanced", help: "60 frames a second, all effects" },
@@ -82,6 +82,11 @@ export function qualityOf(profile: ProfileId, custom: Partial<QualitySettings> =
   out.fftSize = 2 ** Math.round(Math.log2(out.fftSize));
   out.effects = Math.round(out.effects) as QualitySettings["effects"];
   return out;
+}
+
+/** What a profile asks of the analysis. Few frames a second look calmer when values take longer to fall. */
+export function analysisOf(quality: QualitySettings): { fftSize: number; rate: number; smoothing: number } {
+  return { fftSize: quality.fftSize, rate: quality.analysisRate, smoothing: quality.analysisRate <= 30 ? 1.4 : 1 };
 }
 
 /** The picture's size in pixels for a container of CSS pixels. */

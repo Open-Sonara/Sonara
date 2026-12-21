@@ -9,7 +9,7 @@ import { glide } from "../analysis/features";
 import { copyScalars, createFrame, shareArrays, type AnalysisFrame } from "../analysis/frame";
 import type { AnalysisHub, Subscription } from "../analysis/hub";
 import { CATALOG, transitionById } from "../scene/catalog";
-import { controlWrites } from "../scene/controls";
+import { controlsIn, controlWrites } from "../scene/controls";
 import { targetIn, withValue, type Lookup } from "../scene/live";
 import { normalize, type NormalizeError } from "../scene/normalize";
 import { resolvePalette, type PaletteInputs } from "../scene/palette";
@@ -17,12 +17,12 @@ import { cleanValue, type ParamValue } from "../scene/schema";
 import type { ChoiceTarget } from "../scene/timeline";
 import type { Backend, Note, PaletteSpec, PresetDocument, TimelineDocument, TransitionSpec } from "../scene/types";
 import { DEFAULT_TRANSITION } from "../transitions/index";
-import { backendOrder, capabilities, type Capabilities } from "./capabilities";
+import { backendOrder, capabilities, LITE_REASONS, liteReason, type Capabilities } from "./capabilities";
 import { captureSize, toPng, type CaptureOptions } from "./capture";
 import type { Compositor, Drawing, FrameInput } from "./compositor";
-import { pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
+import { analysisOf, pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
 import { easeFlow, NothingToShow, SceneRun, type StepInput } from "./run";
-import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, type SafetySettings } from "./safety";
+import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, seenByOthers, type SafetySettings } from "./safety";
 import { type Ticker, type Ticking, windowTicker } from "./ticker";
 import type { Pointer, Size, StageMedia, StageProblem, TransitionModule } from "./types";
 import { LONG_FRAME_S, Watchdog } from "./watchdog";
@@ -61,6 +61,8 @@ export interface StageStatus {
   problems: readonly StageProblem[];
   /** For "stopped", and when a preset couldn't be shown: a sentence for people. */
   reason: string | null;
+  /** Why the lightweight picture runs although nothing went wrong (Battery saver, no graphics card), or null. */
+  lite: string | null;
 }
 
 export interface StageStats {
@@ -89,6 +91,24 @@ export interface ShowOptions {
   transition?: TransitionSpec;
   /** The person chose exactly this one: with reduced motion it then moves (slowly) even when it is a wild one. */
   deliberate?: boolean;
+  /**
+   * When the change starts: at once (the default), on the next beat (then the transition lasts whole beats), or when
+   * the track changes (`setMedia` with another track). The new preset is ready by then. Waits at most
+   * `BEAT_WAIT_S` for a beat and until the song would have ended for a track; another `show` ends the wait.
+   */
+  at?: "now" | "beat" | "track";
+}
+
+/** Longest wait for a beat: with no rhythm to be found, the change comes anyway. */
+export const BEAT_WAIT_S = 2;
+/** Longest wait for another track, when the song's end isn't known. */
+const TRACK_WAIT_S = 600;
+
+/** A transition's length in whole beats, as near as can be to the seconds asked for. */
+export function onBeats(seconds: number, bpm: number | null): number {
+  if (!bpm || !(bpm > 0) || !(seconds > 0)) return seconds;
+  const beat = 60 / bpm;
+  return Math.min(10, Math.max(1, Math.round(seconds / beat)) * beat);
 }
 
 export interface ShowResult {
@@ -123,8 +143,10 @@ export interface StageOptions {
   safety?: SafetySettings;
   /** The person's choice for this device. */
   backend?: Backend | "auto";
-  /** No background color and no background layers, for overlays. */
+  /** No background color and no background layers, for overlays. Keeps the flash limiter on. */
   transparent?: boolean;
+  /** Seen by others: a display, a TV, a picture in a stream. The flash limiter can't be switched off then. */
+  shared?: boolean;
   /** Keeps the analysis going while the page is hidden (a display or lights are fed from here). */
   keepAlive?: boolean;
   /** The person's own colors instead of the preset's; same shape as a preset's palette. */
@@ -246,11 +268,19 @@ export class Stage {
   private failures = 0;
 
   private work: Promise<unknown> = Promise.resolve();
+  /** `safety` as others may see it. */
+  private outward: SafetySettings;
+  private readonly streams: MediaStream[] = [];
+  /** A `show` that waits for the next beat or track. */
+  private waiting: { at: "beat" | "track"; track: string | null; run: SceneRun; go: () => void } | null = null;
   private showing = 0;
   private updating = 0;
   private problems: StageProblem[] = [];
   private state: StageState = "empty";
   private reason: string | null = null;
+  /** For Battery saver, which draws the lightweight picture. */
+  private battery: boolean;
+  private liteText: string | null = null;
 
   constructor(
     container: HTMLElement | null,
@@ -262,7 +292,9 @@ export class Stage {
     this.watchdog = this.env.watchdog;
     this.media = { ...NO_MEDIA, ...options.media };
     this.safety = options.safety ?? DEFAULT_SAFETY;
+    this.outward = seenByOthers(this.safety);
     this.base = this.quality = settingsOf(options.quality ?? "balanced");
+    this.battery = options.quality === "battery";
     this.adaptive = options.adaptive ?? true;
     this.preferred = options.backend ?? "auto";
     this.transparent = options.transparent ?? false;
@@ -298,18 +330,31 @@ export class Stage {
   get document(): PresetDocument | null {
     return this.shown?.doc ?? null;
   }
+  /**
+   * The ids of the preset's controls that change the picture as it is drawn now. Fewer than `document.controls` while a
+   * simpler version is drawn (no WebGL 2), none in the lightweight picture: a page offers only these, so no control is without effect.
+   */
+  get controls(): readonly string[] {
+    const doc = this.shown?.doc;
+    if (!doc || this.compositor?.backend === "lite") return [];
+    const run = this.next ?? this.current;
+    return run ? controlsIn(doc.controls, run.scene, this.lookup) : doc.controls.map((control) => control.id);
+  }
   /** The canvas (or the lightweight picture's element), for a label. Changes with the backend. */
   get element(): HTMLElement | null {
     return this.compositor?.canvas ?? null;
   }
   get status(): StageStatus {
-    return { state: this.state, backend: this.compositor?.backend ?? null, ref: this.shown?.ref ?? null, name: this.shown?.doc.meta.name ?? null, problems: this.problems, reason: this.reason };
+    return { state: this.state, backend: this.compositor?.backend ?? null, ref: this.shown?.ref ?? null, name: this.shown?.doc.meta.name ?? null, problems: this.problems, reason: this.reason, lite: this.compositor?.backend === "lite" && !this.strained ? this.liteText : null };
   }
 
   /** Shows a preset (any value: it is checked first). Resolves when it is on screen or can't be. Never rejects. */
   show(preset: unknown, options: ShowOptions = {}): Promise<ShowResult> {
     const mine = (this.showing += 1);
     this.updating += 1;
+    // One that waits for its moment is out of date now.
+    this.release();
+    const track = this.media.track?.id ?? null;
     return this.enqueue(async () => {
       if (mine !== this.showing) return { shown: false, superseded: true, notes: [], problems: [] };
       const { doc, notes, error } = normalize(preset, this.lookup);
@@ -330,9 +375,18 @@ export class Stage {
           run.dispose();
           return { shown: false, superseded: true, notes, problems };
         }
+        let transition = options.transition ?? doc.scene.transition ?? DEFAULT_TRANSITION;
+        if (this.current && (options.at === "beat" || options.at === "track")) {
+          await this.moment(options.at, track, run);
+          if (mine !== this.showing || this.disposed) {
+            run.dispose();
+            return { shown: false, superseded: true, notes, problems };
+          }
+          if (options.at === "beat") transition = { ...transition, duration: onBeats(transition.duration, this.view.bpm) };
+        }
         const deliberate = options.deliberate ?? false;
         const still = standsStill(doc, this.safety, deliberate);
-        await this.bring(run, still, options.transition ?? doc.scene.transition ?? DEFAULT_TRANSITION);
+        await this.bring(run, still, transition);
         this.shown = { doc, ref, deliberate, still };
         this.problems = problems;
         this.scaler.reset();
@@ -407,6 +461,12 @@ export class Stage {
     this.base = typeof quality === "string" ? qualityOf(quality, custom) : { ...quality };
     this.scaler.reset();
     this.applyQuality();
+    const battery = quality === "battery";
+    if (battery === this.battery) return;
+    this.battery = battery;
+    const caps = this.env.capabilities();
+    // Into or out of the lightweight picture, when it's the way of drawing that changes.
+    if (this.compositor && (this.compositor.backend === "lite") !== (liteReason(caps, this.preferred, battery) !== null) && !this.strained) void this.rebuild();
   }
   setAdaptive(adaptive: boolean): void {
     this.adaptive = adaptive;
@@ -416,6 +476,7 @@ export class Stage {
   setSafety(safety: SafetySettings): void {
     const before = this.safety;
     this.safety = this.input.safety = safety;
+    this.outward = seenByOthers(safety);
     if (this.shown) this.shown = { ...this.shown, still: standsStill(this.shown.doc, safety, this.shown.deliberate) };
     if (before.brightness !== safety.brightness && this.compositor?.backend === "lite") this.compositor.reset();
     this.changed();
@@ -434,6 +495,7 @@ export class Stage {
     this.setPalette(this.palette, inputs);
   }
   setMedia(media: Partial<StageMedia>): void {
+    if (this.waiting?.at === "track" && media.track !== undefined && (media.track?.id ?? null) !== this.waiting.track) this.release();
     this.media = { ...this.media, ...media };
     this.step.media = this.input.media = this.media;
     for (const run of [this.current, this.next]) run?.setMedia(this.media);
@@ -545,7 +607,20 @@ export class Stage {
   stream(fps = 30): MediaStream | null {
     const canvas = this.compositor?.canvas;
     if (!(canvas instanceof HTMLCanvasElement) || typeof canvas.captureStream !== "function") return null;
-    return canvas.captureStream(fps);
+    const stream = canvas.captureStream(fps);
+    // While it records, the limiter works even for somebody who switched it off.
+    this.streams.push(stream);
+    return stream;
+  }
+
+  /** The safety settings that apply to the picture now. */
+  private safetyNow(): SafetySettings {
+    const { streams } = this;
+    for (let i = streams.length - 1; i >= 0; i -= 1) {
+      const tracks = streams[i].getVideoTracks();
+      if (!tracks.some((track) => track.readyState === "live")) streams.splice(i, 1);
+    }
+    return this.options.shared || this.transparent || streams.length > 0 ? this.outward : this.safety;
   }
 
   dispose(): void {
@@ -553,6 +628,9 @@ export class Stage {
     this.disposed = true;
     this.showing += 1;
     this.updating += 1;
+    // What waits for its moment goes now, not after the promise's turn.
+    this.waiting?.run.dispose();
+    this.release();
     this.watchdog.stop();
     this.entry.remove();
     this.listen(false);
@@ -567,6 +645,32 @@ export class Stage {
 
   private readonly hostWatchers: (() => void)[] = [];
   private unhook: (() => void) | null = null;
+
+  /** Resolves on the next beat or track change, or when waiting longer makes no sense. */
+  private moment(at: "beat" | "track", track: string | null, run: SceneRun): Promise<void> {
+    const { view } = this;
+    // Nothing plays: no beat will come. Or the track changed while the preset was made ready.
+    if (at === "beat" ? this.paused || !view.playing : (this.media.track?.id ?? null) !== track) return Promise.resolve();
+    const left = at === "beat" ? BEAT_WAIT_S : view.duration > 0 ? Math.max(0, view.duration - view.position) + 2 : TRACK_WAIT_S;
+    return new Promise((go) => {
+      const timer = setTimeout(() => this.release(), left * 1000);
+      this.waiting = {
+        at,
+        track,
+        run,
+        go: () => {
+          clearTimeout(timer);
+          go();
+        },
+      };
+    });
+  }
+
+  private release(): void {
+    const { waiting } = this;
+    this.waiting = null;
+    waiting?.go();
+  }
 
   private enqueue(work: () => Promise<ShowResult>): Promise<ShowResult> {
     const result = this.work.then(() => (this.disposed ? { shown: false, error: { code: "disposed" as const, message: "" }, notes: [], problems: [] } : work()));
@@ -589,7 +693,10 @@ export class Stage {
   /** The best way of drawing that works here. */
   private async open(): Promise<Compositor> {
     if (this.compositor) return this.compositor;
-    const order: Backend[] = this.strained ? ["lite"] : backendOrder(this.env.capabilities(), this.preferred).filter((b) => !this.unusable.has(b));
+    const caps = this.env.capabilities();
+    const lite = liteReason(caps, this.preferred, this.battery);
+    this.liteText = lite && LITE_REASONS[lite];
+    const order: Backend[] = this.strained || lite ? ["lite"] : backendOrder(caps, this.preferred).filter((b) => !this.unusable.has(b));
     for (const backend of order) {
       let compositor: Compositor | null = null;
       try {
@@ -697,7 +804,8 @@ export class Stage {
     this.finishTransition();
     const calm = this.safety.motion === "reduced" || this.safety.flashing === "reduced";
     const type = calm ? "crossfade" : wanted.type;
-    const seconds = calm ? Math.max(1, wanted.duration) : wanted.duration;
+    // A short, plain fade: no movement, and no change quick enough to count as a flash.
+    const seconds = calm ? Math.min(1.5, Math.max(1, wanted.duration)) : wanted.duration;
     if (this.current && type !== "cut" && seconds > 0.05 && !this.paused && this.compositor!.backend !== "lite") {
       try {
         const way = await (transitionById(type) ?? transitionById("crossfade"))!.load();
@@ -739,7 +847,8 @@ export class Stage {
     const run = this.next ?? this.current;
     if (!run) return;
     const lite = this.compositor?.backend === "lite";
-    const needs = { ...(lite ? { spectrum: true, levels: true } : run.needs), fftSize: this.quality.fftSize, rate: Math.min(this.quality.analysisRate, lite ? 30 : Infinity) };
+    const analysis = analysisOf(this.quality);
+    const needs = { ...(lite ? { spectrum: true, levels: true } : run.needs), ...analysis, rate: Math.min(analysis.rate, lite ? 30 : Infinity) };
     if (this.sub) this.sub.setNeeds(needs);
     else this.sub = this.hub.subscribe(needs);
   }
@@ -823,7 +932,8 @@ export class Stage {
 
   /** Draws a frame. False when the next one would look the same. */
   private draw(now: number, dt: number): boolean {
-    const { step, input, safety } = this;
+    const { step, input } = this;
+    const safety = (input.safety = this.safetyNow());
     const still = this.shown?.still ?? false;
     const frame = this.hub.frame(now);
     this.look(frame, dt);
@@ -837,10 +947,12 @@ export class Stage {
     step.scale = safety.speed * (reduced ? REDUCED_SPEED : 1) * this.flow;
     step.calmMs = safety.flashing === "reduced" ? CALM_MS : 0;
     step.motion = reduced ? REDUCED_MOTION : 1;
+    const beatsBefore = this.beats;
     step.beat = frame.beats !== this.beats && !still;
     step.onset = frame.onsets !== this.onsets && !still;
     this.beats = frame.beats;
     this.onsets = frame.onsets;
+    if (this.waiting?.at === "beat" && frame.beats !== beatsBefore) this.release();
     input.dt = dt;
 
     const { transition } = this;

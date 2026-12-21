@@ -24,13 +24,17 @@ export const PALETTE_PARAMS = [
 ] as const;
 
 export const CAMERA_PARAMS = [
-  choice("mode", "Camera", "still", { still: "Stands still", sway: "Sways", orbit: "Circles", fly: "Flies forward" }),
+  choice("mode", "Camera", "still", { still: "Stands still", sway: "Sways", orbit: "Circles", fly: "Flies forward", curve: "Follows a curve", dolly: "Moves in and out" }),
   number("fov", "Field of view", 60, 20, 110, { unit: "°", step: 1 }),
   number("distance", "Distance", 1, 0.2, 5, { unit: "×" }),
   number("height", "Height", 0.2, -1, 2),
   number("turn", "Direction", 0, -180, 180, { unit: "°", step: 1 }),
   number("speed", "Camera speed", 0.5, 0, 2, { unit: "×" }),
   number("shake", "Shake", 0, 0, 1, { help: "Off with reduced motion" }),
+  number("sway", "Sway", 0.3, 0, 1),
+  number("tilt", "Look up or down", 0, -45, 45, { unit: "°", step: 1 }),
+  boolean("look", "Look with the pointer", false),
+  number("ease", "Smooth changes", 0.8, 0, 3, { unit: "s", animatable: false }),
 ] as const;
 
 /** Blend modes: as in CSS and Canvas 2D (`canvas` is the composite operation). */

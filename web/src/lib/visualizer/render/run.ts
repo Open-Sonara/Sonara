@@ -15,11 +15,12 @@ import { addNeeds, mergeNeeds, sourceById } from "../scene/sources";
 import { TimelineRunner, type ChoiceTarget, type TimelineSink } from "../scene/timeline";
 import type { Backend, PresetDocument, Scene, TimelineDocument } from "../scene/types";
 import type { GlContext } from "./gl/context";
-import { ShaderError } from "./gl/program";
+import { Refusal, ShaderError } from "./gl/program";
 import { ContextLost } from "./gl/programs";
 import { type GlScope, ScopeClosed } from "./gl/scope";
 import type { GlTexture } from "./gl/targets";
 import { SceneUniforms } from "./gl/uniforms";
+import type { CameraRig } from "./gl3d/camera";
 import type { QualitySettings } from "./quality";
 import type { EffectInstance, LayerInstance, Size, StageMedia, StageProblem, UpdateContext } from "./types";
 
@@ -114,6 +115,9 @@ export class SceneRun {
   private written: Slot[] = [];
   private readonly sink: TimelineSink;
   private readonly timelineSlots = new Map<string, Slot | null>();
+  /** The camera for 3D layers: loaded with the first scene that has one. */
+  private rig: CameraRig | null = null;
+  private spatial = false;
 
   private constructor(
     private options: RunOptions,
@@ -147,16 +151,19 @@ export class SceneRun {
     };
   }
 
-  /** Which of a document's scenes this backend draws. */
-  static sceneFor(doc: PresetDocument, backend: Backend, lookup: Lookup): Scene {
-    if (backend === "webgl2" || !doc.fallback) return doc.scene;
-    const fits = doc.scene.layers.every((l) => !l.visible || lookup.layer(l.type)?.spec.backends.includes(backend));
+  /** Which of a document's scenes this backend draws; `software`: WebGL drawn by the processor. */
+  static sceneFor(doc: PresetDocument, backend: Backend, lookup: Lookup, software = false): Scene {
+    if ((backend === "webgl2" && !software) || !doc.fallback) return doc.scene;
+    const fits = doc.scene.layers.every((l) => {
+      const spec = lookup.layer(l.type)?.spec;
+      return !l.visible || (spec?.backends.includes(backend) && !(software && spec.software === false));
+    });
     return fits ? doc.scene : doc.fallback;
   }
 
   /** Loads and builds everything. Rejects with NothingToShow, ScopeClosed or ContextLost. */
   static async build(options: RunOptions): Promise<SceneRun> {
-    const run = new SceneRun(options, SceneRun.sceneFor(options.doc, options.backend, options.lookup));
+    const run = new SceneRun(options, SceneRun.sceneFor(options.doc, options.backend, options.lookup, options.gl?.caps.software));
     try {
       await run.assemble(run.scene, null);
       return run;
@@ -168,7 +175,7 @@ export class SceneRun {
 
   /** Another version of the same preset: layers that are the same type under the same name go on where they are. */
   async update(doc: PresetDocument, palette: ResolvedPalette): Promise<void> {
-    const scene = SceneRun.sceneFor(doc, this.options.backend, this.options.lookup);
+    const scene = SceneRun.sceneFor(doc, this.options.backend, this.options.lookup, this.options.gl?.caps.software);
     await this.assemble(scene, this.live);
     this.options = { ...this.options, doc };
     this.scene = scene;
@@ -183,6 +190,11 @@ export class SceneRun {
     const problems: StageProblem[] = [];
     const say = (problem: StageProblem) => void problems.push(problem);
     const made: { dispose(): void }[] = [];
+    const spatial = live.layers.some((l) => l.entry.spec.group === "3d");
+    if (spatial && !this.rig) {
+      const { CameraRig } = await import("./gl3d/camera");
+      this.rig = new CameraRig(seedOf(this.options.doc.meta.name));
+    }
 
     const keptLayers = new Map<RunLayer, RunLayer>();
     const layers = await Promise.all(
@@ -288,6 +300,7 @@ export class SceneRun {
     }
     live.commit();
     this.live = live;
+    this.spatial = spatial;
     this.layers = present;
     this.effects = effects;
     for (const layer of present) {
@@ -364,6 +377,7 @@ export class SceneRun {
     ctx.wall = real;
     ctx.time = this.time;
     ctx.camera = this.live.camera;
+    ctx.space = this.spatial && this.rig ? this.rig.step(ctx) : undefined;
     for (let i = 0; i < this.layers.length; i += 1) {
       const layer = this.layers[i];
       if (!this.needed(layer)) continue;
@@ -473,6 +487,7 @@ export function easeFlow(flow: number, playing: boolean, dt: number): number {
 
 function problemOf(error: unknown, path: string, label: string): StageProblem {
   if (error instanceof ShaderError) return { code: "shader", path, message: `The code of “${label}” has a mistake: ${error.message}`, lines: error.lines };
+  if (error instanceof Refusal) return { code: "layer_failed", path, message: `“${label}” was left out: ${error.message}` };
   // What an exception says goes to nobody's screen as it is: only that it happened, and where.
   return { code: "layer_failed", path, message: `“${label}” stopped with an error and was left out.` };
 }

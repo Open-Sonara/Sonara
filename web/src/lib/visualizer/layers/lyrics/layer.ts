@@ -2,7 +2,7 @@
  * The song's words. Where a line stands and how much of it is lit follows from the song's position alone, so seeking,
  * pausing and pictures of a single moment are right by themselves; only the scrolling eases in the picture's own time.
  */
-import type { LayerEnv, LayerModule, Size, StageMedia, UpdateContext } from "../../render/types";
+import type { LayerEnv, LayerModule, Size, Space, StageMedia, UpdateContext } from "../../render/types";
 import { apart, ease, Ink, Seen, settle } from "../shared/ink";
 import { paintedLayer, plain, type Painted, type Painter } from "../shared/painter";
 import { lean, newRegion, regionOf, unitOf, type Region } from "../shared/place";
@@ -55,6 +55,8 @@ class Lyrics implements Painted {
   private pageWay = 1;
   private time = 0;
   private motion = 1;
+  /** The camera of a scene with 3D layers: lyrics in space stand in that space. */
+  private space: Space | undefined;
   private readonly region = newRegion();
   private readonly body: Region = newRegion();
   private readonly soft = new Ink();
@@ -74,6 +76,7 @@ class Lyrics implements Painted {
   update(ctx: UpdateContext): void {
     const { params } = this.env;
     const { size, media, frame, wall } = ctx;
+    this.space = ctx.space;
     const edited = params.revision !== this.revision || size.width !== this.width || size.height !== this.height || media.fonts !== this.media?.fonts || media.insets !== this.media?.insets;
     const other = media.lyrics !== this.source;
     if (other) {
@@ -282,7 +285,7 @@ class Lyrics implements Painted {
         this.plane.yaw = 5 * Math.sin(this.time * 0.17) * this.motion;
         this.plane.roll = 1.2 * Math.sin(this.time * 0.13) * this.motion;
         this.plane.y = -0.06;
-        painter.view(planeMatrix(this.view, this.plane, size.width / size.height));
+        painter.view(this.space?.plane(this.view, this.plane) ?? planeMatrix(this.view, this.plane, size.width / size.height));
         this.scroll(painter, true);
         painter.view(null);
         break;

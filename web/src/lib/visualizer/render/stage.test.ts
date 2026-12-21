@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN, loadBuiltin } from "../presets/index";
 import { CATALOG } from "../scene/catalog";
+import { controlsIn } from "../scene/controls";
+import { targetIn } from "../scene/live";
 import type { LayerEntry, LayerSpec } from "../scene/definitions";
 import type { Lookup } from "../scene/live";
 import { number } from "../scene/schema";
 import type { Backend } from "../scene/types";
+import { SceneRun } from "./run";
 import { DEFAULT_SAFETY } from "./safety";
 import { fakeCanvases, StageBench, type FakeCanvases } from "./testing";
 import type { LayerInstance, UpdateContext } from "./types";
@@ -80,6 +83,29 @@ describe("every built-in preset", () => {
         expect(b.container.childNodes).toHaveLength(0);
         expect(b.hub.needs).toBeNull();
       });
+
+  it("offers only the controls that change what is drawn", async () => {
+    for (const { id } of BUILTIN) {
+      const doc = (await loadBuiltin(id))!;
+      const all = doc.controls.map((control) => control.id);
+      const gl = bench({ backend: "webgl2" });
+      await gl.stage.show(doc);
+      expect(gl.stage.controls).toEqual(all);
+      gl.stage.dispose();
+      const flat = bench({ backend: "canvas2d" });
+      await flat.stage.show(doc);
+      // Without WebGL 2: the controls that move something of the scene drawn then, which may be the simpler one.
+      expect(flat.stage.controls).toEqual(controlsIn(doc.controls, SceneRun.sceneFor(doc, "canvas2d", CATALOG), CATALOG));
+      if (doc.fallback && SceneRun.sceneFor(doc, "canvas2d", CATALOG) === doc.fallback)
+        for (const control of doc.controls)
+          expect(flat.stage.controls.includes(control.id)).toBe(control.targets.some((t) => targetIn(doc.fallback!, t.path, CATALOG) !== null));
+      flat.stage.dispose();
+      const lite = bench({ backend: "lite" });
+      await lite.stage.show(doc);
+      expect(lite.stage.controls).toEqual([]);
+      lite.stage.dispose();
+    }
+  });
 
   it("changes from one to the next without leaving anything", async () => {
     const b = bench();

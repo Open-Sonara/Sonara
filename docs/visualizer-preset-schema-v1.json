@@ -270,7 +270,9 @@
                 "still",
                 "sway",
                 "orbit",
-                "fly"
+                "fly",
+                "curve",
+                "dolly"
               ]
             },
             "fov": {
@@ -315,6 +317,32 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1
+            },
+            "sway": {
+              "title": "Sway",
+              "default": 0.3,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "tilt": {
+              "title": "Look up or down",
+              "default": 0,
+              "type": "number",
+              "minimum": -45,
+              "maximum": 45
+            },
+            "look": {
+              "title": "Look with the pointer",
+              "default": false,
+              "type": "boolean"
+            },
+            "ease": {
+              "title": "Smooth changes",
+              "default": 0.8,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3
             }
           }
         },
@@ -1349,7 +1377,17 @@
             "type": {
               "enum": [
                 "cut",
-                "crossfade"
+                "crossfade",
+                "black",
+                "color",
+                "blur",
+                "dissolve",
+                "luminance",
+                "circle",
+                "blinds",
+                "diagonal",
+                "artwork",
+                "particles"
               ]
             },
             "duration": {
@@ -1385,15 +1423,27 @@
             "gradient",
             "backdrop",
             "spectrum",
+            "waveform",
+            "spectrogram",
+            "meters",
+            "particles",
+            "shapes",
+            "fluid",
             "aurora",
             "shader",
+            "terrain",
+            "city",
+            "tunnel",
+            "objects",
+            "particles3d",
             "artwork",
             "image",
             "text",
             "track-info",
             "clock",
             "lyrics",
-            "video"
+            "video",
+            "milkdrop"
           ]
         },
         "name": {
@@ -1709,6 +1759,25 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "style": {
+                    "title": "Drawn as",
+                    "default": "bars",
+                    "enum": [
+                      "bars",
+                      "blocks",
+                      "line",
+                      "area"
+                    ]
+                  },
+                  "layout": {
+                    "title": "Layout",
+                    "default": "vertical",
+                    "enum": [
+                      "vertical",
+                      "horizontal",
+                      "circle"
+                    ]
+                  },
                   "bars": {
                     "title": "Bars",
                     "default": 64,
@@ -1742,7 +1811,64 @@
                     "default": "bottom",
                     "enum": [
                       "bottom",
-                      "center"
+                      "center",
+                      "top"
+                    ]
+                  },
+                  "blocks": {
+                    "title": "Blocks",
+                    "description": "In a bar at full height",
+                    "default": 24,
+                    "type": "integer",
+                    "minimum": 4,
+                    "maximum": 64
+                  },
+                  "unlit": {
+                    "title": "Unlit blocks",
+                    "default": 0.08,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "thickness": {
+                    "title": "Line width",
+                    "description": "In thousandths of the picture’s height",
+                    "default": 5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 40
+                  },
+                  "fill": {
+                    "title": "Surface under the line",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "glow": {
+                    "title": "Glow of the line",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "mirror": {
+                    "title": "Mirrored",
+                    "default": "none",
+                    "enum": [
+                      "none",
+                      "middle",
+                      "edges"
+                    ]
+                  },
+                  "stereo": {
+                    "title": "Left and right",
+                    "default": "mix",
+                    "enum": [
+                      "mix",
+                      "side",
+                      "mirror",
+                      "opposite"
                     ]
                   },
                   "colors": {
@@ -1768,8 +1894,76 @@
                     "default": "bar",
                     "enum": [
                       "bar",
-                      "level"
+                      "level",
+                      "height"
                     ]
+                  },
+                  "fade": {
+                    "title": "Fades towards the foot",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "reflection": {
+                    "title": "Reflection",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "peaks": {
+                    "title": "Peaks stay for a moment",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "peak_color": {
+                    "title": "Color of the peaks",
+                    "default": "palette:text",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "peak_hold": {
+                    "title": "They stay",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 4
+                  },
+                  "peak_fall": {
+                    "title": "They fall in",
+                    "default": 1.4,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 6
+                  },
+                  "trails": {
+                    "title": "Trails",
+                    "description": "A faint copy that falls more slowly",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "radius": {
+                    "title": "Size of the circle",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.95
+                  },
+                  "arc": {
+                    "title": "Part of the circle",
+                    "default": 360,
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 360
+                  },
+                  "spin": {
+                    "title": "Turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -20,
+                    "maximum": 20
                   },
                   "range": {
                     "title": "Frequencies",
@@ -1779,12 +1973,1325 @@
                     },
                     "$ref": "#/$defs/Band"
                   },
+                  "scale": {
+                    "title": "Spread",
+                    "default": "log",
+                    "enum": [
+                      "log",
+                      "bark",
+                      "linear"
+                    ]
+                  },
+                  "sensitivity": {
+                    "title": "Sensitivity",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -24,
+                    "maximum": 24
+                  },
+                  "tilt": {
+                    "title": "More of the high notes",
+                    "default": 3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 9
+                  },
+                  "floor": {
+                    "title": "Hides quiet sounds",
+                    "default": 0.25,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.8
+                  },
                   "fall": {
                     "title": "Falls back in",
                     "default": 0.8,
                     "type": "number",
                     "minimum": 0.05,
                     "maximum": 3
+                  },
+                  "smoothing": {
+                    "title": "Smoothing",
+                    "default": 0.02,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "blend": {
+                    "title": "Flows into its neighbors",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "ranges": {
+                    "title": "Colors and strength per range",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "r1": {
+                    "title": "Range 1",
+                    "default": {
+                      "from": 30,
+                      "to": 150
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r1_color": {
+                    "title": "Its color",
+                    "default": "palette:0",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r1_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "r2": {
+                    "title": "Range 2",
+                    "default": {
+                      "from": 150,
+                      "to": 700
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r2_color": {
+                    "title": "Its color",
+                    "default": "palette:1",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r2_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "r3": {
+                    "title": "Range 3",
+                    "default": {
+                      "from": 700,
+                      "to": 4000
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r3_color": {
+                    "title": "Its color",
+                    "default": "palette:2",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r3_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "r4": {
+                    "title": "Range 4",
+                    "default": {
+                      "from": 4000,
+                      "to": 16000
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "r4_color": {
+                    "title": "Its color",
+                    "default": "palette:3",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "r4_gain": {
+                    "title": "Its strength",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "waveform"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Waveform",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "layout": {
+                    "title": "Layout",
+                    "default": "line",
+                    "enum": [
+                      "line",
+                      "circle",
+                      "xy"
+                    ]
+                  },
+                  "style": {
+                    "title": "Drawn as",
+                    "default": "line",
+                    "enum": [
+                      "line",
+                      "filled",
+                      "mirrored",
+                      "dots"
+                    ]
+                  },
+                  "stereo": {
+                    "title": "Left and right",
+                    "default": "mix",
+                    "enum": [
+                      "mix",
+                      "lanes",
+                      "overlay"
+                    ]
+                  },
+                  "height": {
+                    "title": "Height",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "thickness": {
+                    "title": "Line width",
+                    "description": "In thousandths of the picture’s height",
+                    "default": 4,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 40
+                  },
+                  "dots": {
+                    "title": "Dots",
+                    "default": 96,
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 256
+                  },
+                  "upright": {
+                    "title": "Mono stands upright",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "grid": {
+                    "title": "Grid",
+                    "description": "Divisions as on the glass of an oscilloscope",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "beam": {
+                    "title": "Like an electron beam",
+                    "description": "Brighter where the line moves slowly",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "afterglow": {
+                    "title": "Afterglow",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "color_by": {
+                    "title": "Colors run",
+                    "default": "along",
+                    "enum": [
+                      "along",
+                      "height"
+                    ]
+                  },
+                  "radius": {
+                    "title": "Size of the circle",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.95
+                  },
+                  "spin": {
+                    "title": "Turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -20,
+                    "maximum": 20
+                  },
+                  "span": {
+                    "title": "Shows",
+                    "default": 22,
+                    "type": "number",
+                    "minimum": 4,
+                    "maximum": 42
+                  },
+                  "trigger": {
+                    "title": "Stands still",
+                    "description": "Starts each picture where the wave rises",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "auto": {
+                    "title": "Quiet songs as large as loud ones",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "smooth": {
+                    "title": "Smooths the line",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "spectrogram"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Spectrogram",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "layout": {
+                    "title": "Layout",
+                    "default": "left",
+                    "enum": [
+                      "left",
+                      "down",
+                      "ring",
+                      "tunnel"
+                    ]
+                  },
+                  "seconds": {
+                    "title": "Shows the last",
+                    "default": 10,
+                    "type": "number",
+                    "minimum": 2,
+                    "maximum": 60
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "description": "From quiet to loud",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:bg"
+                      },
+                      {
+                        "at": 0.333333,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 0.666667,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:text"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "contrast": {
+                    "title": "Contrast",
+                    "default": 1.3,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "clear": {
+                    "title": "See-through where it’s quiet",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "radius": {
+                    "title": "Size of the hole",
+                    "default": 0.22,
+                    "type": "number",
+                    "minimum": 0.02,
+                    "maximum": 0.8
+                  },
+                  "labels": {
+                    "title": "Frequencies on the edge",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "range": {
+                    "title": "Frequencies",
+                    "default": {
+                      "from": 40,
+                      "to": 14000
+                    },
+                    "$ref": "#/$defs/Band"
+                  },
+                  "scale": {
+                    "title": "Spread",
+                    "default": "log",
+                    "enum": [
+                      "log",
+                      "bark",
+                      "linear"
+                    ]
+                  },
+                  "rows": {
+                    "title": "Steps of frequency",
+                    "default": 256,
+                    "type": "integer",
+                    "minimum": 32,
+                    "maximum": 512
+                  },
+                  "sensitivity": {
+                    "title": "Sensitivity",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -24,
+                    "maximum": 24
+                  },
+                  "tilt": {
+                    "title": "More of the high notes",
+                    "default": 3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 9
+                  },
+                  "floor": {
+                    "title": "Hides quiet sounds",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.8
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "meters"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Meters",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "title": "Shows",
+                    "default": "needle",
+                    "enum": [
+                      "needle",
+                      "bar",
+                      "peaks",
+                      "loudness",
+                      "correlation",
+                      "balance"
+                    ]
+                  },
+                  "channels": {
+                    "title": "Left and right",
+                    "default": "both",
+                    "enum": [
+                      "both",
+                      "mix"
+                    ]
+                  },
+                  "upright": {
+                    "title": "Stands upright",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "thickness": {
+                    "title": "Thickness",
+                    "default": 0.09,
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 0.4
+                  },
+                  "blocks": {
+                    "title": "Blocks",
+                    "description": "0: one piece",
+                    "default": 48,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 120
+                  },
+                  "unlit": {
+                    "title": "Unlit part",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "labels": {
+                    "title": "Scale and numbers",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "zone": {
+                    "title": "Color of the loud end",
+                    "default": "#d8402c",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "face": {
+                    "title": "Face",
+                    "default": "#f1dfae",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "ink": {
+                    "title": "Writing",
+                    "description": "Darkened or lightened when it can’t be read on the face",
+                    "default": "#2b2016",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "needle": {
+                    "title": "Needle",
+                    "default": "#1d1512",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "frame": {
+                    "title": "Frame",
+                    "default": "#17181c",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "lamp": {
+                    "title": "Light behind the face",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "auto": {
+                    "title": "Set to the level of the song",
+                    "description": "Quiet songs move it as far as loud ones. The scale then has no numbers: they would be wrong.",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "reference": {
+                    "title": "0 VU is at",
+                    "default": -12,
+                    "type": "number",
+                    "minimum": -30,
+                    "maximum": 0
+                  },
+                  "hold": {
+                    "title": "Peaks stay",
+                    "default": 1.2,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "fall": {
+                    "title": "Falls by",
+                    "default": 12,
+                    "type": "number",
+                    "minimum": 4,
+                    "maximum": 60
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "particles"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Particles",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "title": "Most at once",
+                    "description": "Fewer on weaker devices",
+                    "default": 3000,
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 32768
+                  },
+                  "rate": {
+                    "title": "Flow",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "burst": {
+                    "title": "Bursts",
+                    "description": "Many at once, for a moment",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "sparks": {
+                    "title": "Sparks",
+                    "description": "Small ones that don't last",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "life": {
+                    "title": "Lifetime",
+                    "default": 4,
+                    "type": "number",
+                    "minimum": 0.2,
+                    "maximum": 30
+                  },
+                  "life_varies": {
+                    "title": "Lifetime varies",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "emitter": {
+                    "title": "From",
+                    "default": "area",
+                    "enum": [
+                      "point",
+                      "line",
+                      "ring",
+                      "area",
+                      "cover",
+                      "edge"
+                    ]
+                  },
+                  "side": {
+                    "title": "Which edge",
+                    "default": "top",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right",
+                      "around"
+                    ]
+                  },
+                  "x": {
+                    "title": "Sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "y": {
+                    "title": "Up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "extent": {
+                    "title": "Width",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "angle": {
+                    "title": "Angle of the line",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "speed": {
+                    "title": "Speed",
+                    "default": 0.15,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "direction": {
+                    "title": "Direction",
+                    "description": "0 is up",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "spread": {
+                    "title": "Spread",
+                    "default": 360,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "outward": {
+                    "title": "Away from where they start",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "gravity": {
+                    "title": "Gravity",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "wind": {
+                    "title": "Wind",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "drag": {
+                    "title": "Air",
+                    "description": "How closely they follow the air",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "turbulence": {
+                    "title": "Turbulence",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "eddies": {
+                    "title": "Size of the eddies",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 4
+                  },
+                  "edges": {
+                    "title": "At the edges",
+                    "default": "leave",
+                    "enum": [
+                      "leave",
+                      "bounce",
+                      "wrap"
+                    ]
+                  },
+                  "pointer": {
+                    "title": "The pointer pushes them",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "attract": {
+                    "title": "Pull",
+                    "description": "To the center; below 0 away",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "swirl": {
+                    "title": "Swirl",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "cx": {
+                    "title": "Center sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "cy": {
+                    "title": "Center up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "obstacle": {
+                    "title": "Circle in the way",
+                    "description": "Its size; 0 is none",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1.5
+                  },
+                  "shape": {
+                    "title": "Shape",
+                    "default": "dot",
+                    "enum": [
+                      "dot",
+                      "ring",
+                      "spark",
+                      "petal",
+                      "snow",
+                      "star",
+                      "image",
+                      "cover"
+                    ]
+                  },
+                  "image": {
+                    "title": "Image",
+                    "default": "",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 10
+                  },
+                  "variety": {
+                    "title": "Size varies",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "size_end": {
+                    "title": "Size at the end",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "streak": {
+                    "title": "Streaks",
+                    "description": "Longer the faster they go",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "trails": {
+                    "title": "Trails",
+                    "description": "Light left behind (WebGL)",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "tumble": {
+                    "title": "Tumbling",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "color_by": {
+                    "title": "Colors run",
+                    "default": "life",
+                    "enum": [
+                      "life",
+                      "each",
+                      "cover"
+                    ]
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "mix": {
+                    "title": "Together",
+                    "default": "light",
+                    "enum": [
+                      "light",
+                      "paint"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "shapes"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Shapes",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shape": {
+                    "title": "Shape",
+                    "default": "polygon",
+                    "enum": [
+                      "circle",
+                      "polygon",
+                      "star",
+                      "flower",
+                      "arc",
+                      "line"
+                    ]
+                  },
+                  "sides": {
+                    "title": "Corners",
+                    "description": "Points of a star, petals of a flower",
+                    "default": 6,
+                    "type": "integer",
+                    "minimum": 3,
+                    "maximum": 12
+                  },
+                  "inner": {
+                    "title": "Depth",
+                    "description": "How far in a star or flower reaches",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 0.95
+                  },
+                  "sweep": {
+                    "title": "Length of the arc",
+                    "default": 270,
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 360
+                  },
+                  "morph_to": {
+                    "title": "Changes into",
+                    "description": "Between closed shapes",
+                    "default": "none",
+                    "enum": [
+                      "none",
+                      "circle",
+                      "polygon",
+                      "star",
+                      "flower"
+                    ]
+                  },
+                  "morph": {
+                    "title": "How far",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "jitter": {
+                    "title": "Moves with the sound",
+                    "description": "The outline follows the waveform",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "repeat": {
+                    "title": "Copies",
+                    "default": "one",
+                    "enum": [
+                      "one",
+                      "circle",
+                      "grid",
+                      "rings",
+                      "ripples"
+                    ]
+                  },
+                  "copies": {
+                    "title": "How many",
+                    "description": "Columns of a grid",
+                    "default": 8,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 48
+                  },
+                  "radius": {
+                    "title": "Reach",
+                    "description": "Of the circle, the rings, the ripples",
+                    "default": 0.55,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1.5
+                  },
+                  "twist": {
+                    "title": "Twist",
+                    "description": "Each copy turned more than the last",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -45,
+                    "maximum": 45
+                  },
+                  "every": {
+                    "title": "A ripple every",
+                    "default": 2,
+                    "type": "number",
+                    "minimum": 0.25,
+                    "maximum": 8
+                  },
+                  "on_beat": {
+                    "title": "And on beats",
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "life": {
+                    "title": "Ripples last",
+                    "default": 3,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 8
+                  },
+                  "x": {
+                    "title": "Sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "y": {
+                    "title": "Up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "turn": {
+                    "title": "Turning",
+                    "default": 6,
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "spin": {
+                    "title": "Each turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -360,
+                    "maximum": 360
+                  },
+                  "wave": {
+                    "title": "Wave",
+                    "description": "Copies grow and shrink one after the other",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "wave_speed": {
+                    "title": "Speed of the wave",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 4
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 2
+                  },
+                  "line": {
+                    "title": "Line",
+                    "description": "0 draws no outline",
+                    "default": 1.2,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  },
+                  "fill": {
+                    "title": "Filled",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "description": "From the first copy to the last",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "mix": {
+                    "title": "Together",
+                    "default": "light",
+                    "enum": [
+                      "light",
+                      "paint"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "fluid"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Fluid",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "jets": {
+                    "title": "Streams",
+                    "description": "Each is moved by its own part of the sound, from low to high",
+                    "default": 3,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 6
+                  },
+                  "force": {
+                    "title": "Force",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "calm": {
+                    "title": "When it's quiet",
+                    "description": "How much moves without sound",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "curls": {
+                    "title": "Curls",
+                    "description": "Small whirls are kept alive",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "thickness": {
+                    "title": "Thickness",
+                    "description": "Thick liquids slow down sooner",
+                    "default": 0.2,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "kick": {
+                    "title": "Push on beats",
+                    "description": "Outward from the middle; adds no ink",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "radius": {
+                    "title": "Width of the streams",
+                    "default": 0.08,
+                    "type": "number",
+                    "minimum": 0.02,
+                    "maximum": 0.3
+                  },
+                  "pointer": {
+                    "title": "The pointer stirs it",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "description": "From the lowest stream to the highest",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "ink": {
+                    "title": "Ink",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "fade": {
+                    "title": "Ink fades",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "shading": {
+                    "title": "Relief",
+                    "description": "Light falling on the ink from above",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
                   }
                 }
               }
@@ -1917,7 +3424,7 @@
                 "properties": {
                   "code": {
                     "title": "Code",
-                    "default": "// Rings that follow the bass. u_p1: how many, u_p2: how soft.\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float rings = 0.5 + 0.5 * cos(r * mix(8.0, 60.0, u_p1) - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(rings, mix(12.0, 1.5, u_p2)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
+                    "default": "// Rings that follow the bass. The two values appear as controls.\nuniform float rings;    // \"How many rings\" 8..60 = 34\nuniform float softness; // \"Softness\" 0..1 = 0.5\n\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float ring = 0.5 + 0.5 * cos(r * rings - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(ring, mix(12.0, 1.5, softness)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
                     "type": "string",
                     "maxLength": 65536
                   },
@@ -1984,6 +3491,34 @@
                     "minimum": 0,
                     "maximum": 1
                   },
+                  "p9": {
+                    "title": "Value 9",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "p10": {
+                    "title": "Value 10",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "p11": {
+                    "title": "Value 11",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "p12": {
+                    "title": "Value 12",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
                   "color_a": {
                     "title": "Color A",
                     "default": "palette:0",
@@ -1992,6 +3527,16 @@
                   "color_b": {
                     "title": "Color B",
                     "default": "palette:1",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "color_c": {
+                    "title": "Color C",
+                    "default": "palette:2",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "color_d": {
+                    "title": "Color D",
+                    "default": "palette:text",
                     "$ref": "#/$defs/Color"
                   },
                   "colors": {
@@ -2021,6 +3566,543 @@
                     "default": "",
                     "type": "string",
                     "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "image_b": {
+                    "title": "Image B",
+                    "default": "",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "terrain"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Landscape",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "style": {
+                    "title": "Drawn as",
+                    "default": "lines",
+                    "enum": [
+                      "lines",
+                      "land",
+                      "points"
+                    ]
+                  },
+                  "colors": {
+                    "title": "Colors, low to high",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "sky": {
+                    "title": "Sky, horizon to top",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:3"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:bg"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "mountains": {
+                    "title": "Mountains",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "music": {
+                    "title": "Shaped by the music",
+                    "description": "Each moment's frequencies become a ridge that comes closer",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "speed": {
+                    "title": "Land moves",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "sun": {
+                    "title": "Sun",
+                    "default": 0.7,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "water": {
+                    "title": "Water",
+                    "description": "0 = none",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "city"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "City",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "colors": {
+                    "title": "Neon colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "windows": {
+                    "title": "Windows",
+                    "default": "palette:text",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "sky": {
+                    "title": "Sky, horizon to top",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:bg"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "height": {
+                    "title": "Towers",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "lit": {
+                    "title": "Lit windows",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "music": {
+                    "title": "Windows follow the music",
+                    "default": 0.7,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "neon": {
+                    "title": "Neon",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "traffic": {
+                    "title": "Traffic",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "rain": {
+                    "title": "Rain",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "fog": {
+                    "title": "Fog",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tunnel"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Tunnel in 3D",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "texture": {
+                    "title": "Walls",
+                    "default": "noise",
+                    "enum": [
+                      "noise",
+                      "bands",
+                      "cover"
+                    ]
+                  },
+                  "shape": {
+                    "title": "Shape",
+                    "default": "round",
+                    "enum": [
+                      "round",
+                      "hexagon",
+                      "square"
+                    ]
+                  },
+                  "width": {
+                    "title": "Width",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 2
+                  },
+                  "rings": {
+                    "title": "Rings of light",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "music": {
+                    "title": "Walls follow the music",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "twist": {
+                    "title": "Twist",
+                    "default": 0.2,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "objects"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Solids",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shape": {
+                    "title": "Shape",
+                    "default": "sphere",
+                    "enum": [
+                      "sphere",
+                      "box",
+                      "torus",
+                      "prism",
+                      "star"
+                    ]
+                  },
+                  "arrangement": {
+                    "title": "Arranged",
+                    "default": "ring",
+                    "enum": [
+                      "single",
+                      "ring",
+                      "sphere",
+                      "helix",
+                      "grid"
+                    ]
+                  },
+                  "count": {
+                    "title": "How many",
+                    "default": 24,
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 200
+                  },
+                  "middle": {
+                    "title": "A large one in the middle",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.2,
+                    "maximum": 2
+                  },
+                  "react": {
+                    "title": "Moved by",
+                    "default": "spectrum",
+                    "enum": [
+                      "spectrum",
+                      "waveform",
+                      "none"
+                    ]
+                  },
+                  "amount": {
+                    "title": "How much",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "material": {
+                    "title": "Surface",
+                    "default": "glossy",
+                    "enum": [
+                      "matte",
+                      "glossy",
+                      "metal",
+                      "glass",
+                      "glow"
+                    ]
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "spin": {
+                    "title": "Turning",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "cover": {
+                    "title": "The cover on them",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "floor": {
+                    "title": "Floor with shadow",
+                    "default": false,
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "particles3d"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Particles in space",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shape": {
+                    "title": "Shape",
+                    "default": "field",
+                    "enum": [
+                      "field",
+                      "sphere",
+                      "disc",
+                      "fountain"
+                    ]
+                  },
+                  "count": {
+                    "title": "How many",
+                    "description": "Fewer at lower quality",
+                    "default": 6000,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 60000
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.2,
+                    "maximum": 4
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "spread": {
+                    "title": "Spread",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 3
+                  },
+                  "speed": {
+                    "title": "Movement",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "react": {
+                    "title": "Moved by the music",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "twinkle": {
+                    "title": "Twinkle",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 2
                   }
                 }
               }
@@ -2898,6 +4980,91 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "milkdrop"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "MilkDrop preset",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "preset": {
+                    "title": "Preset",
+                    "default": "MILKDROP_PRESET_VERSION=201\nfDecay=0.965\nfGammaAdj=1.6\nbTexWrap=0\nnWaveMode=0\nbAdditiveWaves=1\nfWaveAlpha=0.9\nfWaveScale=1.2\nfWaveParam=-0.2\nwarp=0.3\nper_frame_1=wave_r=.55+.45*sin(time*.71);\nper_frame_2=wave_g=.55+.45*sin(time*.53+2);\nper_frame_3=wave_b=.55+.45*sin(time*.61+4);\nper_frame_4=rot=.02*sin(time*.23);\nper_frame_5=zoom=1.012+.012*bass_att;\nper_pixel_1=zoom=zoom+.02*sin(ang*3+time*.4);\n",
+                    "type": "string",
+                    "maxLength": 65536
+                  },
+                  "speed": {
+                    "title": "Speed",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 2
+                  },
+                  "reaction": {
+                    "title": "Reaction to the music",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "tint": {
+                    "title": "Colors of the palette",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "picture_1": {
+                    "title": "Picture 1",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "picture_2": {
+                    "title": "Picture 2",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "picture_3": {
+                    "title": "Picture 3",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "picture_4": {
+                    "title": "Picture 4",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -2910,7 +5077,21 @@
       "properties": {
         "type": {
           "enum": [
-            "bloom"
+            "bloom",
+            "light_rays",
+            "edge_glow",
+            "color_grade",
+            "hue_shift",
+            "vignette",
+            "posterize",
+            "blur",
+            "chromatic",
+            "mirror",
+            "kaleidoscope",
+            "feedback",
+            "crt",
+            "pixelate",
+            "grain"
           ]
         },
         "enabled": {
@@ -2960,6 +5141,721 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "light_rays"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Light rays",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "length": {
+                    "title": "Length",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "threshold": {
+                    "title": "Only what is brighter than",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "x": {
+                    "title": "Source, sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "y": {
+                    "title": "Source, up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "edge_glow"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Outlines",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "width": {
+                    "title": "Width",
+                    "default": 2,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 8
+                  },
+                  "keep": {
+                    "title": "Picture between the lines",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "palette": {
+                    "title": "Colors of the palette",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "color_grade"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Colors",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 2
+                  },
+                  "contrast": {
+                    "title": "Contrast",
+                    "default": 1.1,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 2
+                  },
+                  "saturation": {
+                    "title": "Saturation",
+                    "default": 1.15,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "warmth": {
+                    "title": "Warmth",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "fade": {
+                    "title": "Pale blacks",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "tone": {
+                    "title": "Tone",
+                    "default": "palette:0",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "tone_amount": {
+                    "title": "Strength of the tone",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "hue_shift"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Hue shift",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shift": {
+                    "title": "Turn the colors",
+                    "description": "1 is once around, back to where they were",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "speed": {
+                    "title": "Turns per minute",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "vignette"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Dark edges",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "size": {
+                    "title": "Free center",
+                    "default": 0.55,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "round": {
+                    "title": "Round instead of along the edges",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "color": {
+                    "title": "Color",
+                    "default": "#000000",
+                    "$ref": "#/$defs/Color"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "posterize"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Posterize",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "steps": {
+                    "title": "Steps",
+                    "default": 5,
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 16
+                  },
+                  "dots": {
+                    "title": "Dots between the steps",
+                    "default": 0.25,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "palette": {
+                    "title": "Colors of the palette",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "blur"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Blur",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "where": {
+                    "title": "Where",
+                    "default": "all",
+                    "enum": [
+                      "all",
+                      "edges",
+                      "ends"
+                    ]
+                  },
+                  "focus": {
+                    "title": "Sharp part",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "chromatic"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Color fringes",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "direction": {
+                    "title": "Direction",
+                    "default": "edges",
+                    "enum": [
+                      "edges",
+                      "sideways"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mirror"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Mirror",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "title": "What is repeated",
+                    "default": "left",
+                    "enum": [
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "four"
+                    ]
+                  },
+                  "shift": {
+                    "title": "Move the picture",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -0.5,
+                    "maximum": 0.5
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "kaleidoscope"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Kaleidoscope",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "segments": {
+                    "title": "Slices",
+                    "default": 6,
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 24
+                  },
+                  "angle": {
+                    "title": "Turn",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "speed": {
+                    "title": "Turns per minute",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": -10,
+                    "maximum": 10
+                  },
+                  "zoom": {
+                    "title": "Size",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "x": {
+                    "title": "Sideways",
+                    "description": "Where the slice is taken from",
+                    "default": 0.2,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "title": "Up and down",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "feedback"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Echo",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "length": {
+                    "title": "How long it stays",
+                    "default": 1.2,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 8
+                  },
+                  "zoom": {
+                    "title": "Grows",
+                    "default": 0.12,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "turn": {
+                    "title": "Turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "rise": {
+                    "title": "Rises",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors change",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "mode": {
+                    "title": "Kind",
+                    "default": "light",
+                    "enum": [
+                      "light",
+                      "veil"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "crt"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Tube screen",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "curve": {
+                    "title": "Curved glass",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "lines": {
+                    "title": "Lines",
+                    "default": 0.45,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "rows": {
+                    "title": "Number of lines",
+                    "default": 240,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 540
+                  },
+                  "mask": {
+                    "title": "Color stripes",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "bleed": {
+                    "title": "Soft sideways",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "edges": {
+                    "title": "Dark edges",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pixelate"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Pixels",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "size": {
+                    "title": "Size",
+                    "description": "Of the picture’s height",
+                    "default": 2.5,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 12
+                  },
+                  "shape": {
+                    "title": "Shape",
+                    "default": "square",
+                    "enum": [
+                      "square",
+                      "dot"
+                    ]
+                  },
+                  "gap": {
+                    "title": "Gap",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.8
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "grain"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Film grain",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 1.5,
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 6
                   }
                 }
               }

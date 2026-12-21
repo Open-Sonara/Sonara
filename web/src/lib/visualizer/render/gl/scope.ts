@@ -10,6 +10,8 @@ import { formatsOf, type GlTexture, type PingPong, type RenderTarget, type Targe
 export interface ProgramOptions extends FragmentOptions {
   /** A vertex shader of its own (from `vertexSource`), instead of the full-screen triangle. */
   vertex?: string;
+  /** Lines before the part of it that a person wrote (`headerLines` of `vertexSource`), for messages. */
+  vertexLines?: number;
   /** Outputs of the vertex shader to keep (transform feedback). */
   varyings?: string[];
   /** For messages. */
@@ -128,12 +130,15 @@ export class GlScope {
 
   /** New content for a texture made with `texture()`. */
   upload(texture: GlTexture, data: ArrayBufferView): void {
+    this.patch(texture, 0, 0, texture.width, texture.height, data);
+  }
+
+  /** New content for a part of it: a column of a history, a row of a table. `data` holds just that part. */
+  patch(texture: GlTexture, x: number, y: number, width: number, height: number, data: ArrayBufferView): void {
     const { gl } = this;
     this.hold(texture);
-    const { r8, rgba8 } = FORMAT_CODES;
-    const format = texture.format === "rgba8" || texture.format.startsWith("rgba") ? rgba8 : texture.format.startsWith("rg") ? FORMAT_CODES.rg : r8;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texture.width, texture.height, format, data instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, data);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, formatOf(texture), data instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, data);
   }
 
   /**
@@ -215,7 +220,7 @@ export class GlScope {
   }
 
   private renderable(format: TextureFormat): TextureFormat {
-    if (format === "rgba8" || format === "r8") return format;
+    if (format === "rgba8" || format === "r8" || format === "rgb10a2") return format;
     if (format.endsWith("32f") && this.caps.float) return format;
     return this.caps.halfFloat ? (format.replace("32f", "16f") as TextureFormat) : "rgba8";
   }
@@ -243,7 +248,9 @@ export class GlScope {
         return b;
       },
       swap() {
-        [a, b] = [b, a];
+        const was = a;
+        a = b;
+        b = was;
       },
     };
   }
@@ -325,7 +332,7 @@ export class GlScope {
 }
 
 /** gl.RGBA, gl.RG, gl.RED: `upload` runs every frame and shouldn't build a table for it. */
-const FORMAT_CODES = { rgba8: 0x1908, rg: 0x8227, r8: 0x1903 } as const;
+const formatOf = ({ format }: GlTexture): number => (format.startsWith("rgba") ? 0x1908 : format.startsWith("rg") ? 0x8227 : 0x1903);
 
 function widthOf(source: ImageSource): number {
   return ("naturalWidth" in source ? source.naturalWidth : "videoWidth" in source ? source.videoWidth : source.width) || 1;
