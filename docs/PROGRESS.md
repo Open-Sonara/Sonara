@@ -754,7 +754,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44s2: prepared analyses, palettes, timelines | ⬜ | |
 | 44s3: the live socket, displays, overlays, readers | ⬜ | |
 | 44s4: lights | ⬜ | |
-| 44s5: Sonara Flow, modules, neighbors | ⬜ | |
+| 44s5: Sonara Flow, modules, neighbors — workflows open, change and close the Visualizer on a device and hear what became of it (no circles), displays and lights from workflows, playback events with the device, conditions for energy, loudness, danceability, the kind of device, the theme and what is shown; presets and file readers from modules, `audio.analysis` for module components from the page's one analysis; the picture and colors of a playlist, Collection, Blend, era or chapter, Rewind as visuals, the Visualizer in Insights | ✅ | No migration. Displays, players and lights connect through `services/visualizer/flow_live.py`, rules and colors through `neighbors.py`, as soon as those parts are there; until then the nodes and buttons say they aren't available |
 | 44u1: website — the visualizer in the player, immersive and ambient, settings | ⬜ | |
 | 44u2: website — presets, collections, rules | ⬜ | |
 | 44u3: website — the preset editors | ⬜ | |
