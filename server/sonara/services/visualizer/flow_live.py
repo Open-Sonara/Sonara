@@ -20,6 +20,12 @@ LIVE, LIGHTS = "sonara.services.visualizer.live", "sonara.services.visualizer.li
 LEAST_LIGHT = 0.05  # what a display takes; darker is off
 
 
+def _there(name: str) -> bool:
+    """A module of this version (a folder that holds only what Python left behind of an older one isn't)."""
+    spec = find_spec(name)
+    return spec is not None and spec.origin is not None
+
+
 def _live() -> Any:
     return import_module(LIVE)
 
@@ -73,8 +79,8 @@ def lights(
     return done
 
 
-if find_spec(LIVE) is not None:
+if _there(LIVE):
     flow_links.provides("sessions")(sessions)
     flow_links.provides("displays")(displays)
-if find_spec(LIGHTS) is not None and find_spec(f"{LIGHTS}.service") is not None:
+if _there(LIGHTS) and _there(f"{LIGHTS}.service"):
     flow_links.provides("lights")(lights)

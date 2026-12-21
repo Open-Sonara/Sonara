@@ -8,7 +8,6 @@ import threading
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
-from importlib.util import find_spec
 from typing import Any
 
 import pytest
@@ -20,7 +19,7 @@ from sonara.models import FlowExecution, Permission, Role, User, VisualizerColle
 from sonara.services import connect, hooks
 from sonara.services.flow import fields as flow_fields
 from sonara.services.flow import portable
-from sonara.services.visualizer import commands, devices, events, flow_links, refs
+from sonara.services.visualizer import commands, devices, events, flow_links, flow_live, refs
 from tests import visualizer_helpers as v
 from tests.helpers import complete_setup
 from tests.integration.flow_action_helpers import action_graph, dry_run, one_action
@@ -341,7 +340,7 @@ def test_lights_and_displays_when_they_are(
     assert players.told == []
 
 
-@pytest.mark.skipif(find_spec("sonara.services.visualizer.live") is None, reason="nothing is live here")
+@pytest.mark.skipif(not flow_live._there(flow_live.LIVE), reason="nothing is live here")
 def test_displays_that_are_really_connected(world: World, dispatched: list[Any]) -> None:
     """From the step to the screen, and conditions about what a player shows."""
     from sonara.services.visualizer import live
