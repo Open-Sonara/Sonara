@@ -57,7 +57,7 @@ vec4 draw(vec2 uv) {
   }
   light *= 6.4 / steps * (0.6 + 0.7 * u_height);
   vec4 before = texture(uCurtains, uv);
-  float keep = before.a < 0.5 ? 0.0 : exp(-max(uDelta, 0.008) * 7.0);
+  float keep = before.a < 0.5 ? 0.0 : exp(-max(uDelta, 0.008) * 5.5);
   return vec4(mix(light, before.rgb, keep), 1.0);
 }
 `;

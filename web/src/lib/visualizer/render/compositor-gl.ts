@@ -5,7 +5,7 @@
  */
 import { BLENDS } from "../scene/common";
 import type { Compositor, Drawing, FrameInput } from "./compositor";
-import { newSurface, sizeSurface } from "./compositor";
+import { newSurface, sizeSurface, visible } from "./compositor";
 import { GlContext } from "./gl/context";
 import type { Program } from "./gl/program";
 import type { GlScope } from "./gl/scope";
@@ -225,7 +225,7 @@ export class GlCompositor implements Compositor {
 
     for (let i = 0; i < run.layers.length; i += 1) {
       const layer = run.layers[i];
-      if (!run.shown(layer)) continue;
+      if (!visible(run, layer, input)) continue;
       const content = this.content(run, layer, input, width, height);
       if (!content) continue;
       const { mask } = layer.live.doc;

@@ -134,6 +134,19 @@ describe("the stage", () => {
     expect(b.stage.status.state).toBe("running");
   });
 
+  it("keeps moving while somebody drags a control", async () => {
+    const { lookup, seen } = probe();
+    const b = bench({ lookup });
+    await b.stage.show(doc([PROBE]));
+    b.frames(30);
+    const { time } = seen.last!;
+    for (let i = 0; i < 60; i += 1) {
+      b.stage.set("layers.p.params.size", i / 60);
+      b.frames(1);
+    }
+    expect(seen.last!.time - time).toBeGreaterThan(0.95);
+  });
+
   it("takes a broken layer out and goes on with the others", async () => {
     const { lookup } = probe({
       onUpdate: () => {

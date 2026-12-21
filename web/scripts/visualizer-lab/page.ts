@@ -270,9 +270,14 @@ const lab = {
     for (const callback of callbacks) callback(now);
     return lab.webp(width, height, quality);
   },
-  async capture(width: number, height: number, transparent: boolean) {
+  /** What the app's "save picture" gives, as a data address. */
+  async capture(width: number, height: number, transparent: boolean): Promise<string> {
     const blob = await stage!.capture({ width, height, transparent });
-    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    return new Promise((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(reader.result as string);
+      reader.readAsDataURL(blob);
+    });
   },
 
   close() {

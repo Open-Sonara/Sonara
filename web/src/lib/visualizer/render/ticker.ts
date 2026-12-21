@@ -77,19 +77,20 @@ export class Ticker {
     this.schedule();
   }
 
-  add(target: Ticking): { wake(): void; remove(): void } {
+  add(target: Ticking): { wake(): boolean; remove(): void } {
     const entry: Entry = { target, awake: true, due: 0 };
     this.entries.add(entry);
     this.stopWatching ??= this.env.onVisibility(() => this.turned());
     if (this.entries.size === 1) this.wasHidden = this.hidden;
     this.schedule();
     return {
-      /** Something changed: draw again, even after a `false`. */
+      /** Something changed: draw again, even after a `false`. True when it had been asleep. */
       wake: () => {
-        if (!this.entries.has(entry) || entry.awake) return;
+        if (!this.entries.has(entry) || entry.awake) return false;
         entry.awake = true;
         entry.due = 0;
         this.schedule();
+        return true;
       },
       remove: () => {
         this.entries.delete(entry);

@@ -4,7 +4,7 @@ export const MAX_CAPTURE = 8192;
 export interface CaptureOptions {
   width: number;
   height: number;
-  /** Without the background, for stickers and layouts. */
+  /** Without the background color and background layers, for stickers and layouts. */
   transparent?: boolean;
 }
 

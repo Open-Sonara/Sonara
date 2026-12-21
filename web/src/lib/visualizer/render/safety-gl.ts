@@ -10,13 +10,12 @@ uniform sampler2D uPicture;
 uniform float uBrightness, uContrast;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-/** What the person set, and colors above 1 pulled towards white instead of cut off channel by channel. */
+/** What the person set. What a channel has above 1 goes to the others too: strong light turns white, not yellow or cyan. */
 vec4 adjusted(vec2 uv) {
   vec4 c = max(texture(uPicture, uv), 0.0);
   float a = min(1.0, c.a);
   vec3 rgb = max((c.rgb - 0.5 * a) * uContrast + 0.5 * a, 0.0) * uBrightness;
-  float m = max(rgb.r, max(rgb.g, rgb.b));
-  if (m > 1.0) rgb = mix(rgb / m, vec3(1.0), 1.0 - exp(-(m - 1.0) * 0.55));
+  rgb = min(min(rgb, 1.0) + dot(max(rgb - 1.0, 0.0), vec3(0.22)), 1.0);
   return vec4(rgb, max(a, max(rgb.r, max(rgb.g, rgb.b))));
 }
 `;

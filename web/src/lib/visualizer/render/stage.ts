@@ -25,7 +25,7 @@ import { easeFlow, NothingToShow, SceneRun, type StepInput } from "./run";
 import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, type SafetySettings } from "./safety";
 import { type Ticker, type Ticking, windowTicker } from "./ticker";
 import type { Pointer, Size, StageMedia, StageProblem, TransitionModule } from "./types";
-import { Watchdog } from "./watchdog";
+import { LONG_FRAME_S, Watchdog } from "./watchdog";
 
 export const NO_MEDIA: StageMedia = {
   track: null,
@@ -121,7 +121,7 @@ export interface StageOptions {
   safety?: SafetySettings;
   /** The person's choice for this device. */
   backend?: Backend | "auto";
-  /** No background, for overlays. */
+  /** No background color and no background layers, for overlays. */
   transparent?: boolean;
   /** Keeps the analysis going while the page is hidden (a display or lights are fed from here). */
   keepAlive?: boolean;
@@ -187,7 +187,7 @@ export class Stage {
   private transition: { module: TransitionModule; seconds: number; elapsed: number; live: boolean } | null = null;
   private shown: Shown | null = null;
   private sub: Subscription | null = null;
-  private readonly entry: { wake(): void; remove(): void };
+  private readonly entry: { wake(): boolean; remove(): void };
   private readonly stopWatching: (() => void)[] = [];
   private lookTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -271,6 +271,7 @@ export class Stage {
       tick: (now, hidden) => this.tick(now, hidden),
       visibility: (hidden) => {
         if (hidden) this.watchdog.stop();
+        this.last = Number.NaN;
         if (hidden && !options.keepAlive) this.listen(false);
         else this.wake();
       },
@@ -489,10 +490,10 @@ export class Stage {
   /** Something changed that the stage can't see: playback started, for instance. */
   wake(): void {
     if (this.disposed || this.paused) return;
-    this.last = Number.NaN;
     if (this.lookTimer) clearTimeout(this.lookTimer);
     this.lookTimer = null;
-    this.entry.wake();
+    // The time it stood still isn't a slow frame.
+    if (this.entry.wake()) this.last = Number.NaN;
   }
 
   stats(): StageStats {
@@ -900,12 +901,14 @@ export class Stage {
     if (interval <= 0) return;
     timing.fps = timing.fps === 0 ? 1 / interval : timing.fps + (1 / interval - timing.fps) * 0.05;
     if (interval > 1.8 / this.quality.maxFps) timing.dropped += 1;
-    if (this.watchdog.frame(interval)) {
+    const gpu = this.compositor?.gpuMs ?? null;
+    // Late frames while neither processor nor graphics card had much to do for us are somebody else's.
+    const ours = gpu === null || gpu > 50 || ms > interval * 300;
+    if (this.watchdog.frame(ours ? interval : Math.min(interval, LONG_FRAME_S))) {
       void this.giveUp("This preset was too much for this device. A lighter picture runs instead.");
       return;
     }
     if (!this.adaptive || this.age < SCALER_GRACE_S || this.next) return;
-    const gpu = this.compositor?.gpuMs ?? null;
     if (this.scaler.push(interval, this.quality.maxFps, gpu === null ? null : Math.max(gpu, timing.frameMs) / 1000)) {
       this.quality = this.scaler.apply(this.base);
       this.step.quality = this.input.quality = this.quality;

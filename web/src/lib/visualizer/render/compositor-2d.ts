@@ -4,7 +4,7 @@
  */
 import { BLENDS } from "../scene/common";
 import type { Mask } from "../scene/types";
-import { newSurface, sizeSurface, type Compositor, type Drawing, type FrameInput } from "./compositor";
+import { newSurface, sizeSurface, type Compositor, type Drawing, type FrameInput, visible } from "./compositor";
 import type { RunEffect, RunLayer, SceneRun, Surface } from "./run";
 import { cellsOf, FlashLimiter, GRID_H, GRID_W, type SafetySettings } from "./safety";
 import type { Size, StageMedia, TransitionModule } from "./types";
@@ -111,7 +111,7 @@ export class Canvas2dCompositor implements Compositor {
     for (let i = 0; i < run.layers.length; i += 1) if (run.needed(run.layers[i])) this.content(run, run.layers[i], width, height);
     for (let i = 0; i < run.layers.length; i += 1) {
       const layer = run.layers[i];
-      if (run.shown(layer) && layer.surface?.drawn) this.put(run, layer, input, picture, width, height);
+      if (layer.surface?.drawn && visible(run, layer, input)) this.put(run, layer, input, picture, width, height);
     }
     for (let i = 0; i < run.effects.length; i += 1) picture = this.effect(run, run.effects[i], input, picture, width, height);
     return picture;
@@ -140,7 +140,7 @@ export class Canvas2dCompositor implements Compositor {
   }
 
   private put(run: SceneRun, layer: RunLayer, input: FrameInput, picture: Surface, width: number, height: number): void {
-    const { transform, props, doc } = layer.live;
+    const { props, doc } = layer.live;
     let source = layer.surface!;
     const w = source.canvas.width;
     const h = source.canvas.height;
@@ -156,10 +156,9 @@ export class Canvas2dCompositor implements Compositor {
         run.failEffect(effect, error);
       }
     }
-    if (doc.mask) {
+    if (doc.mask && doc.mask.type !== "layer") {
       const mask = this.take(w, h);
-      const other = doc.mask.type === "layer" ? run.layers.find((l) => l.live.id === doc.mask!.layer) : undefined;
-      if (this.mask(mask.ctx, doc.mask, other?.surface?.canvas ?? null, input.media, w, h)) {
+      if (this.mask(mask.ctx, doc.mask, input.media, w, h)) {
         const out = this.take(w, h);
         out.ctx.drawImage(source.canvas, 0, 0);
         out.ctx.globalCompositeOperation = doc.mask.invert ? "destination-out" : "destination-in";
@@ -170,28 +169,50 @@ export class Canvas2dCompositor implements Compositor {
       borrowed.push(mask);
     }
     const { ctx } = picture;
-    ctx.save();
-    ctx.globalAlpha = props.num("opacity");
-    ctx.globalCompositeOperation = OPERATION.get(doc.blend) ?? "source-over";
-    ctx.translate((width / 2) * (1 + transform.num("x")), (height / 2) * (1 - transform.num("y")));
-    ctx.rotate((transform.num("rotation") * Math.PI) / 180);
-    ctx.scale(transform.num("scale") * transform.num("stretch"), transform.num("scale"));
-    ctx.drawImage(source.canvas, -width / 2, -height / 2, width, height);
-    ctx.restore();
+    const other = doc.mask?.type === "layer" ? run.layers.find((l) => l.live.id === doc.mask!.layer)?.surface : undefined;
+    if (other?.drawn) {
+      // Another layer masks where it is in the picture, however this one is turned: placed first, then cut, then blended.
+      const placed = this.take(width, height);
+      borrowed.push(placed);
+      this.place(placed.ctx, layer, source.canvas, width, height);
+      placed.ctx.globalCompositeOperation = doc.mask!.invert ? "destination-out" : "destination-in";
+      placed.ctx.drawImage(other.canvas, 0, 0, width, height);
+      ctx.save();
+      ctx.globalAlpha = props.num("opacity");
+      ctx.globalCompositeOperation = OPERATION.get(doc.blend) ?? "source-over";
+      ctx.drawImage(placed.canvas, 0, 0);
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.globalAlpha = props.num("opacity");
+      ctx.globalCompositeOperation = OPERATION.get(doc.blend) ?? "source-over";
+      this.place(ctx, layer, source.canvas, width, height);
+      ctx.restore();
+    }
     for (const s of borrowed) this.give(s);
   }
 
+  /** Draws a layer's canvas where its transform puts it. */
+  private place(ctx: CanvasRenderingContext2D, layer: RunLayer, canvas: HTMLCanvasElement, width: number, height: number): void {
+    const { transform } = layer.live;
+    ctx.save();
+    ctx.translate((width / 2) * (1 + transform.num("x")), (height / 2) * (1 - transform.num("y")));
+    ctx.rotate((transform.num("rotation") * Math.PI) / 180);
+    ctx.scale(transform.num("scale") * transform.num("stretch"), transform.num("scale"));
+    // Small pictures are enlarged with soft curves instead of straight lines.
+    ctx.imageSmoothingQuality = canvas.width * 2 < width ? "high" : "medium";
+    ctx.drawImage(canvas, -width / 2, -height / 2, width, height);
+    ctx.restore();
+  }
+
   /** Draws the mask's opacity. False: there's nothing to mask with. */
-  private mask(ctx: CanvasRenderingContext2D, mask: Mask, other: HTMLCanvasElement | null, media: StageMedia, w: number, h: number): boolean {
+  private mask(ctx: CanvasRenderingContext2D, mask: Mask, media: StageMedia, w: number, h: number): boolean {
     const shorter = Math.min(w, h) / 2;
     const soft = Math.max(mask.feather * shorter, 0.75);
     const cx = w / 2;
     const cy = h / 2;
     ctx.fillStyle = "#000";
-    if (mask.type === "layer") {
-      if (!other) return false;
-      ctx.drawImage(other, 0, 0, w, h);
-    } else if (mask.type === "circle") {
+    if (mask.type === "circle") {
       const r = mask.size * shorter;
       const fade = ctx.createRadialGradient(cx, cy, Math.max(0, r - soft), cx, cy, r + soft);
       fade.addColorStop(0, "rgba(0,0,0,1)");
@@ -204,7 +225,7 @@ export class Canvas2dCompositor implements Compositor {
       const bh = mask.size * h;
       // Only the shadow falls into the canvas: a soft edge without filters, which Safari doesn't have.
       ctx.shadowColor = "#000";
-      ctx.shadowBlur = soft * 2;
+      ctx.shadowBlur = soft;
       ctx.shadowOffsetX = w * 3;
       ctx.beginPath();
       ctx.roundRect(cx - bw / 2 - w * 3, cy - bh / 2, bw, bh, 0.12 * shorter * Math.min(1, mask.size) * 2);

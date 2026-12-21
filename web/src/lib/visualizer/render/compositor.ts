@@ -3,7 +3,7 @@ import type { AnalysisFrame } from "../analysis/frame";
 import type { Backend } from "../scene/types";
 import type { GlContext } from "./gl/context";
 import type { QualitySettings } from "./quality";
-import type { SceneRun, Surface } from "./run";
+import type { RunLayer, SceneRun, Surface } from "./run";
 import type { SafetySettings } from "./safety";
 import type { StageMedia, TransitionModule } from "./types";
 
@@ -14,7 +14,7 @@ export interface FrameInput {
   media: StageMedia;
   quality: QualitySettings;
   safety: SafetySettings;
-  /** No background: what lies under the canvas shows through. */
+  /** No background color and no layers of the group "background": what lies under the canvas shows through. */
   transparent: boolean;
 }
 
@@ -41,6 +41,11 @@ export interface Compositor {
   /** One picture in any size as RGBA rows from the top, or null where there are no pixels (lite). */
   read(drawing: Drawing, input: FrameInput, width: number, height: number): Uint8ClampedArray<ArrayBuffer> | null;
   dispose(): void;
+}
+
+/** Whether a layer is drawn now: not when it's hidden, and no backdrops in a transparent picture. */
+export function visible(run: SceneRun, layer: RunLayer, input: FrameInput): boolean {
+  return run.shown(layer) && !(input.transparent && layer.live.entry.spec.group === "background");
 }
 
 export function newSurface(): Surface | null {

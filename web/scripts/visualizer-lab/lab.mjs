@@ -103,7 +103,8 @@ export async function openLab({ software = false, size = { width: 1280, height: 
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   page.on("console", (message) => {
-    if (["error", "warning"].includes(message.type())) errors.push(message.text());
+    // Reading a picture back makes the card wait; that is what the lab is for.
+    if (["error", "warning"].includes(message.type()) && !message.text().includes("GPU stall due to ReadPixels")) errors.push(message.text());
   });
   await page.route("**/*", (route) => {
     const name = new URL(route.request().url()).pathname.replace(/^\/lab\/?/, "");
