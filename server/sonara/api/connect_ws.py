@@ -31,6 +31,7 @@ from sonara.models import Device
 from sonara.services import auth as auth_service
 from sonara.services import connect, playback
 from sonara.services import devices as device_service
+from sonara.services.visualizer import commands as visualizer_commands
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -199,6 +200,10 @@ async def _receive_loop(websocket: WebSocket, conn: connect.Connection, identity
             await run_in_threadpool(_report_state, conn.user_id, conn.device_id, state)
         elif kind == "command":
             await _command(conn, identity, message)
+        elif (
+            kind == "visualizer"
+        ):  # what became of a command for its Visualizer; one nobody waits for is ignored
+            await run_in_threadpool(visualizer_commands.answered, conn.user_id, conn.device_id, message)
         else:
             _error(conn, "unknown_type", "Unknown message type.")
 

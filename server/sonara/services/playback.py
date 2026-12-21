@@ -491,7 +491,7 @@ def record_event(
     report = (report or plays.EMPTY).clean()
     now = utcnow()
     cfg = config.settings(db)
-    extra = _extra(network, client_cached)
+    extra = {**_extra(network, client_cached), **_device_of(db, user, report.device_id)}
     if not user.history_enabled:
         _heartbeat(db, user, track_id, final=final)
         shared = _share_unstored(db, user, client_event_id=client_event_id, track_id=track_id, started_at=started_at,
@@ -639,6 +639,14 @@ def _extra(network: str | None, client_cached: bool | None) -> dict[str, Any]:
     if client_cached is not None:
         extra["client_cached"] = bool(client_cached)
     return extra
+
+
+def _device_of(db: Session, user: User, device_id: uuid.UUID | None) -> dict[str, Any]:
+    """Which of the person's devices plays, and what it is (a television, a phone …), for workflows that ask for it."""
+    device = db.get(Device, device_id) if device_id is not None else None
+    if device is None or device.user_id != user.id:
+        return {}
+    return {"device_id": str(device.id), "device_type": device.device_type}
 
 
 def _payload(event: ListeningEvent, extra: dict[str, Any]) -> dict[str, Any]:

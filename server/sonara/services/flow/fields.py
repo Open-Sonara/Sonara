@@ -168,6 +168,9 @@ _track_field(
 
 for _id, _label, _type, _key in (
     ("track.bpm", "BPM", "number", "bpm"),
+    ("track.energy", "Energy (0 to 1)", "number", "energy"),
+    ("track.danceability", "Danceability (0 to 1)", "number", "danceability"),
+    ("track.loudness", "Loudness (LUFS)", "number", "loudness"),
     ("track.key", "Musical key", "text", "key"),
     ("track.duration", "Duration", "duration", "duration"),
     ("track.codec", "Codec", "text", "codec"),
@@ -925,3 +928,103 @@ for _id, _label, _type, _key, _opts, _entity in (
     field(_id, _label, group=BLEND, type=_type, options=_opts, entity=_entity, subject="blend_track")(  # type: ignore[arg-type]
         _entity_value("blend_track", _key)
     )
+
+
+# --- Sonara Visualizer (Phase 44) -----------------------------------------------------------------------------------
+#
+# Where something plays, how the person's Sonara looks, and what their Visualizer shows. Runs that a playback event or a
+# ``visualizer.*`` event started read it from there; others look at the device that plays now.
+
+VISUALIZER = "Visualizer"
+DEVICE_TYPES = (("browser", "Browser"), ("desktop", "Computer"), ("mobile", "Phone"), ("tablet", "Tablet"),
+                ("tv", "Television"), ("speaker", "Speaker"), ("other", "Something else"))  # fmt: skip
+
+
+def _its_person(ctx: EvalContext) -> Any:
+    """Whose devices and settings count: the owner, in system workflows the person the event is about."""
+    if ctx.owner is not None:
+        return ctx.owner.id
+    return as_uuid((ctx.entity("user") or {}).get("id"))
+
+
+def _its_device(ctx: EvalContext) -> Any:
+    """The device the event is about, else the one the person plays on now."""
+    device = ctx.entity("device")
+    if device is not None:
+        return device
+    person = _its_person(ctx)
+    if person is None or ctx.db is None or _trigger_value(ctx, "device_id") is not None:
+        return None
+    from sonara.models import Device
+    from sonara.services import connect
+
+    active = connect.active_device(person)
+    found = ctx.db.get(Device, active) if active is not None else None
+    return {"id": str(found.id), "type": found.device_type} if found and found.user_id == person else None
+
+
+@field("device.type", "Kind of device", group=VISUALIZER, type="enum", options=DEVICE_TYPES)
+def _device_type(ctx: EvalContext) -> Any:
+    device = _its_device(ctx)
+    return device.get("type") if device is not None else None
+
+
+@field("user.theme", "Theme", group=VISUALIZER, type="text", subject="user")
+def _theme(ctx: EvalContext) -> Any:
+    """The name of the theme the person chose; "Sonara" is the one everybody starts with."""
+    prefs = _preferences(ctx)
+    if prefs is None:
+        return None
+    from sonara.models import Theme
+
+    theme = ctx.db.get(Theme, prefs.theme_id) if prefs.theme_id and ctx.db is not None else None
+    return theme.name if theme is not None else "Sonara"
+
+
+@field("user.appearance", "Light or dark", group=VISUALIZER, type="enum", subject="user",
+       options=(("dark", "Dark"), ("light", "Light"), ("system", "As the device")))  # fmt: skip
+def _appearance(ctx: EvalContext) -> Any:
+    prefs = _preferences(ctx)
+    return prefs.theme if prefs is not None else None
+
+
+def _preferences(ctx: EvalContext) -> Any:
+    from sonara.models import UserPreferences
+
+    person = _its_person(ctx)
+    return ctx.db.get(UserPreferences, person) if person is not None and ctx.db is not None else None
+
+
+def _shown(ctx: EvalContext, key: str) -> Any:
+    """What the Visualizer shows, from the event or from the player that is open now (None: nothing, or it can't be
+    said)."""
+    about = _trigger_value(ctx, "event")
+    if isinstance(about, dict) and str(about.get("type")).startswith("visualizer."):
+        said = _trigger_value(ctx, key)
+        if said is not None:
+            return said
+    from sonara.services.visualizer import flow_links
+
+    person, device = _its_person(ctx), _its_device(ctx)
+    if person is None:
+        return None
+    found = flow_links.current(person, as_uuid(device.get("id")) if device is not None else None)
+    return found.get(key) if found else None
+
+
+@field("visualizer.preset", "Preset", group=VISUALIZER, type="text", entity="visualizer_preset")
+def _visualizer_preset(ctx: EvalContext) -> Any:
+    return _shown(ctx, "preset_ref")
+
+
+@field("visualizer.mode", "How the Visualizer is shown", group=VISUALIZER, type="enum",
+       options=(("view", "In the full-screen player"), ("immersive", "Immersive"), ("ambient", "Ambient")))  # fmt: skip
+def _visualizer_mode(ctx: EvalContext) -> Any:
+    return _shown(ctx, "mode")
+
+
+@field("visualizer.backend", "How the device draws", group=VISUALIZER, type="enum",
+       options=(("webgl2", "With the graphics card (WebGL 2)"), ("canvas2d", "Simpler (Canvas)"),
+                ("lite", "Lightweight, without a canvas")))  # fmt: skip
+def _visualizer_backend(ctx: EvalContext) -> Any:
+    return _shown(ctx, "backend")

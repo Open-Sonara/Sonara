@@ -27,7 +27,8 @@ FieldType = Literal[
     "genre", "mood", "version_type", "event", "workflow", "notification_webhook", "variable_name", "key_value", "list",
     "users", "subscription", "storage_location", "collection", "collection_profile", "quality_profile",
     "release_group", "monitoring_target", "migration_source", "migration_job", "vault_policy", "vault_destination",
-    "vault_recovery_point", "blend", "insights_report", "insights_dashboard",
+    "vault_recovery_point", "blend", "insights_report", "insights_dashboard", "visualizer_preset",
+    "visualizer_collection", "visualizer_light",
 ]  # fmt: skip
 Scope = Literal["personal", "shared", "system"]
 DryRun = Literal["simulated", "safe", "skipped"]
@@ -38,7 +39,8 @@ ENTITY_FIELDS = frozenset({"track", "album", "artist", "playlist", "playlist_fol
                            "subscription", "storage_location", "collection", "collection_profile",
                            "quality_profile", "release_group", "monitoring_target", "migration_source",
                            "migration_job", "vault_policy", "vault_destination", "vault_recovery_point",
-                           "blend", "insights_report", "insights_dashboard"})  # fmt: skip
+                           "blend", "insights_report", "insights_dashboard", "visualizer_preset",
+                           "visualizer_collection", "visualizer_light"})  # fmt: skip
 # a list of people (user ids, or templates that render one): the editor's multi-person picker
 MAX_USERS = 100
 

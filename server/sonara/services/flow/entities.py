@@ -22,7 +22,7 @@ kinds and their keys:
   release_year, track_number, disc_number, explicit, composer, isrc, musicbrainz_recording_id, added_at,
   version_tags, label (its album's record label), available / exists_locally, library {id, name}, library_root_id, codec, bitrate (kbps),
   sample_rate (Hz), bit_depth, file_size (bytes), lossless; lazily: audio_quality (:func:`audio_quality`), bpm,
-  key ("A minor"), camelot, energy, danceability, moods, activities, languages, tags, version_types, subgenres,
+  key ("A minor"), camelot, energy, danceability, loudness (LUFS), moods, activities, languages, tags, version_types, subgenres,
   genre_family, is_version, original_exists, original_track_id, composition_id (its song: the composition it has a
   confirmed link to), composition_versions (recordings with a confirmed link to that song, itself included),
   relationship_confidence (0-100: the most confident of its relationships that weren't rejected),
@@ -579,6 +579,7 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "camelot": feature("camelot"),
         "energy": feature("energy", 3),
         "danceability": feature("danceability", 3),
+        "loudness": feature("loudness_lufs", 1),
         "moods": lambda: moods()[0],
         "activities": lambda: moods()[1],
         "languages": lambda: _languages(db, tid),

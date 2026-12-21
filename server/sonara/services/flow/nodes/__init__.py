@@ -77,6 +77,7 @@ BUILTIN_MODULES = [
     "sonara.services.flow.nodes.actions_blend",  # Sonara Blend (Phase 42)
     "sonara.services.flow.nodes.actions_insights",  # Sonara Insights (Phase 43)
     "sonara.services.flow.nodes.actions_insights_card",
+    "sonara.services.flow.nodes.actions_visualizer",  # Sonara Visualizer (Phase 44)
     "sonara.services.flow.nodes.modules",  # module-provided triggers and actions (register_dynamic)
 ]
 
