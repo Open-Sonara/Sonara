@@ -14,6 +14,7 @@ import { Stage, type StageEnv } from "@/lib/visualizer/render/stage";
 import { Ticker, windowTicker } from "@/lib/visualizer/render/ticker";
 import type { StageMedia } from "@/lib/visualizer/render/types";
 import { Watchdog } from "@/lib/visualizer/render/watchdog";
+import { DEFAULT_PALETTE, type PaletteInputs } from "@/lib/visualizer/scene/palette";
 import type { ParamValue } from "@/lib/visualizer/scene/schema";
 import type { Backend } from "@/lib/visualizer/scene/types";
 
@@ -25,6 +26,9 @@ interface Open {
   profile: ProfileId;
   safety?: Partial<SafetySettings>;
   transparent?: boolean;
+  cover?: CoverId;
+  /** Colors from there instead of the preset's: "artwork", "theme", "genre" … */
+  palette?: string;
   /** Playback position to start at. */
   from?: number;
   /** "layers.sky.params.height" → value, set after the start. */
@@ -33,30 +37,41 @@ interface Open {
   live?: boolean;
 }
 
+type CoverId = "sunset" | "light" | "dark" | "none";
+
+/** Sky from top to bottom, the disc in it, the hills from back to front, and the colors a page would work out from it. */
+const COVERS: Record<Exclude<CoverId, "none">, { sky: string[]; disc: string; hills: string[]; colors: string[] }> = {
+  sunset: { sky: ["#14213d", "#7a2e62", "#e4572e", "#ffc857"], disc: "#ffe8c2", hills: ["#5b2a5e", "#33204f", "#161233"], colors: ["#e4572e", "#ffc857", "#7a2e62", "#33204f"] },
+  light: { sky: ["#fdfcf8", "#f4efe4", "#f7dfd2", "#fbeee6"], disc: "#ffffff", hills: ["#e6ddd0", "#d9d3cb", "#cfd8dc"], colors: ["#f4efe4", "#f7dfd2", "#cfd8dc", "#e6ddd0"] },
+  dark: { sky: ["#050507", "#0a0a10", "#101019", "#15131c"], disc: "#1f1d2b", hills: ["#0d0c14", "#09080e", "#040406"], colors: ["#101019", "#1f1d2b", "#0a0a10"] },
+};
+
 /** Made up here, so pictures with a cover, a title or lyrics have something to show. Never leaves the lab. */
-function sampleCover(): HTMLCanvasElement {
+function sampleCover(id: Exclude<CoverId, "none">): HTMLCanvasElement {
+  const { sky, disc, hills } = COVERS[id];
   const canvas = Object.assign(document.createElement("canvas"), { width: 1000, height: 1000 });
   const ctx = canvas.getContext("2d")!;
-  const sky = ctx.createLinearGradient(0, 0, 300, 1000);
-  for (const [at, color] of [[0, "#14213d"], [0.45, "#7a2e62"], [0.75, "#e4572e"], [1, "#ffc857"]] as const) sky.addColorStop(at, color);
-  ctx.fillStyle = sky;
+  const fill = ctx.createLinearGradient(0, 0, 300, 1000);
+  [0, 0.45, 0.75, 1].forEach((at, i) => fill.addColorStop(at, sky[i]));
+  ctx.fillStyle = fill;
   ctx.fillRect(0, 0, 1000, 1000);
-  ctx.fillStyle = "#ffe8c2";
+  ctx.fillStyle = disc;
   ctx.beginPath();
   ctx.arc(640, 420, 170, 0, Math.PI * 2);
   ctx.fill();
-  for (const [height, color] of [[640, "#5b2a5e"], [740, "#33204f"], [850, "#161233"]] as const) {
+  hills.forEach((color, i) => {
+    const height = [640, 740, 850][i];
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(0, 1000);
     for (let x = 0; x <= 1000; x += 10) ctx.lineTo(x, height + 60 * Math.sin(x / 130 + height) + 25 * Math.sin(x / 41 + height * 2));
     ctx.lineTo(1000, 1000);
     ctx.fill();
-  }
+  });
   return canvas;
 }
 
-function sampleMedia(): Partial<StageMedia> {
+function sampleMedia(cover: CoverId): Partial<StageMedia> {
   const words = "The lines in this song were written for the lab so there is something to read while a picture is made".split(" ");
   const lines = Array.from({ length: 30 }, (_, i) => {
     const text = Array.from({ length: 6 }, (_, k) => words[(i * 6 + k) % words.length]).join(" ");
@@ -64,18 +79,29 @@ function sampleMedia(): Partial<StageMedia> {
     const each = 1800 / 6;
     return { start_ms: start, end_ms: start + 1900, text, words: text.split(" ").map((word, k) => ({ start_ms: start + k * each, end_ms: start + (k + 1) * each, text: word })) };
   });
-  const artwork = sampleCover();
+  const artwork = cover === "none" ? null : sampleCover(cover);
   return {
     track: { id: "lab", title: "Sample song", artist: "Sonara lab", album: "Test pictures", durationS: 64, year: 2026, genre: "Electronic" },
     artwork,
-    artworkUrl: artwork.toDataURL("image/jpeg", 0.8),
+    artworkUrl: artwork?.toDataURL("image/jpeg", 0.8) ?? null,
     lyrics: { synced: true, lines, plain: null, offsetMs: 0, credit: null },
     fonts: { display: "system-ui, sans-serif", body: "system-ui, sans-serif" },
+    // Whatever image a preset asks for.
+    image: () => createImageBitmap(sampleCover("sunset")),
   };
 }
 
-/** The palette a page would work out from the cover. */
-const COVER_COLORS = ["#e4572e", "#ffc857", "#7a2e62", "#33204f"];
+/** What a page knows about colors; each source gives other ones, so `--palette` shows a difference. */
+function sampleColors(cover: CoverId): PaletteInputs {
+  return {
+    artwork: cover === "none" ? null : COVERS[cover].colors,
+    playlist: ["#2a9d8f", "#e9c46a", "#f4a261"],
+    genre: ["#00b4d8", "#90e0ef", "#7209b7"],
+    theme: { colors: ["#7c5cff", "#22c55e", "#f59e0b"], background: "#0b0b12", text: "#f5f5fa" },
+    seed: "lab",
+    hour: 21,
+  };
+}
 
 async function sourceOf(signal: string): Promise<AnalysisSource> {
   if (signal === "demo") return createDemoSource();
@@ -160,8 +186,9 @@ const lab = {
       backend: options.backend,
       transparent: options.transparent,
       safety: { ...DEFAULT_SAFETY, ...options.safety },
-      media: sampleMedia(),
-      paletteInputs: { artwork: COVER_COLORS },
+      media: sampleMedia(options.cover ?? "sunset"),
+      palette: options.palette ? { ...DEFAULT_PALETTE, source: options.palette } : null,
+      paletteInputs: sampleColors(options.cover ?? "sunset"),
       onStatus: (status) => {
         if (status.reason) problems.push(status.reason);
       },
