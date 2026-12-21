@@ -12,7 +12,7 @@ export const PARAMS = [
   number("rate", "Flow", 0.8, 0, 1, { flash: 0.3, group: FROM }),
   number("burst", "Bursts", 0, 0, 1, { help: "Many at once, for a moment", flash: 0.25, group: FROM }),
   number("sparks", "Sparks", 0, 0, 1, { help: "Small ones that don't last", flash: 0.15, group: FROM }),
-  number("life", "Lifetime", 4, 0.2, 20, { unit: "s", group: FROM }),
+  number("life", "Lifetime", 4, 0.2, 30, { unit: "s", group: FROM }),
   number("life_varies", "Lifetime varies", 0.5, 0, 1, { group: FROM, advanced: true }),
   choice("emitter", "From", "area", { point: "A point", line: "A line", ring: "A ring", area: "An area", cover: "The cover", edge: "The edge" }, { group: FROM }),
   choice("side", "Which edge", "top", { top: "Top", bottom: "Bottom", left: "Left", right: "Right", around: "All around" }, { group: FROM, ...when("emitter", "edge") }),

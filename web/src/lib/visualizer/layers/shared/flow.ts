@@ -70,9 +70,21 @@ export class FlowField {
     this.gain = (0.9 * s) / cell;
   }
 
-  /** The current at a place (picture units), into `at`: (∂ψ/∂y, −∂ψ/∂x) of the spline through the grid. */
+  /** The current at a place (picture units), into `at`. */
   sample(px: number, py: number): void {
+    this.at[0] = px;
+    this.at[1] = py;
+    this.sampleAt();
+  }
+
+  /**
+   * The same for the place written into `at` before: for loops over many points, where passing fractions to a call
+   * could cost an object each. The current is (∂ψ/∂y, −∂ψ/∂x) of the spline through the grid.
+   */
+  sampleAt(): void {
     const { cols, rows, psi, at } = this;
+    const px = at[0];
+    const py = at[1];
     if (cols < 2 || rows < 2) {
       at[0] = at[1] = 0;
       return;

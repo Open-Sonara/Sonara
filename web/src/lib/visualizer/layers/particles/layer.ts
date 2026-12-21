@@ -21,7 +21,7 @@ type P = typeof PARAMS;
 
 /** The most one layer draws, whatever the quality: the processor moves every one of them. */
 export const GL_CAP = 32_768;
-export const CANVAS_CAP = 1500;
+export const CANVAS_CAP = 1000;
 /** Of the quality's particles (for all layers together), one layer takes at most this share. */
 export const SHARE = 0.5;
 const COLORS_BY = ["life", "each", "cover"];
@@ -108,7 +108,7 @@ class Flock {
     if (!this.warm) {
       // Begin as if it had been running: a field that is already full, not one that fills up.
       this.warm = true;
-      const seconds = Math.min(8, s.life * 1.2);
+      const seconds = Math.min(20, s.life * 1.2);
       const steps = Math.min(Math.ceil(seconds * 15), Math.floor(250_000 / limit));
       for (let i = 0; i < steps; i += 1) sim.step(1 / 15, s);
     }
@@ -415,24 +415,41 @@ class Particles2d implements LayerInstance {
     const piece = s.emitter === 4 ? (2 * s.size) / Math.max(0.05, s.extent) : 0.12;
     ctx.globalCompositeOperation = params.str("mix") === "light" ? "lighter" : "source-over";
     const round = shape === 0 || shape === 1;
+    // Every call to the canvas costs about a microsecond: round ones that aren't stretched are drawn
+    // into a rectangle without a matrix, and the opacity is only set when it changes (it keeps 8 bits).
+    let plain = false;
+    let lastAlpha = -1;
+    ctx.globalAlpha = 1;
     for (let i = 0; i < n; i += 1) {
       const p = i * INSTANCE;
       const alpha = Math.min(1, data[p + 5] * brightness);
       if (alpha < 0.004) continue;
       const r = Math.max(data[p + 2] * k, 0.6);
-      // The size is in the matrix and the square is −1…1: whole numbers cost nothing to pass on.
       const half = r * reach;
-      const angle = data[p + 3];
       const sx = data[p + 6] * half;
       const sy = data[p + 7] * half;
-      // Round ones that aren't stretched need no turn: a move and a scale are cheaper to draw.
-      if (round && sx === sy) ctx.setTransform(sx, 0, 0, sy, cx + data[p] * k, cy - data[p + 1] * k);
-      else {
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
-        ctx.setTransform(sx * cos, -sx * sin, sy * sin, sy * cos, cx + data[p] * k, cy - data[p + 1] * k);
+      const x = cx + data[p] * k;
+      const y = cy - data[p + 1] * k;
+      const a = Math.round(alpha * Math.min(1, (data[p + 2] * k) / 0.6) * 255) / 255;
+      if (a !== lastAlpha) {
+        ctx.globalAlpha = a;
+        lastAlpha = a;
       }
-      ctx.globalAlpha = alpha * Math.min(1, (data[p + 2] * k) / 0.6);
+      if (round && sx === sy) {
+        if (!plain) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          plain = true;
+        }
+        const t = fromCover ? coverCell(data[p + 8], data[p + 9]) : Math.min(TINTS - 1, Math.floor(data[p + 4] * TINTS));
+        ctx.drawImage(this.atlas, t * cell, 0, cell, cell, x - sx, y - sy, 2 * sx, 2 * sy);
+        continue;
+      }
+      plain = false;
+      // The size is in the matrix and the square is −1…1: whole numbers cost nothing to pass on.
+      const angle = data[p + 3];
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      ctx.setTransform(sx * cos, -sx * sin, sy * sin, sy * cos, x, y);
       if (cover) {
         const u = data[p + 8] - piece / 2;
         const v = 1 - data[p + 9] - piece / 2;

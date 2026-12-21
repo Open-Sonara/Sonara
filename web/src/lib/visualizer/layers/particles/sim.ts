@@ -318,7 +318,9 @@ export class ParticleSystem {
       let ax = windX;
       let ay = 0;
       if (turbulent) {
-        field.sample(x, y);
+        field.at[0] = x;
+        field.at[1] = y;
+        field.sampleAt();
         ax += field.at[0] * air;
         ay += field.at[1] * air;
       }
