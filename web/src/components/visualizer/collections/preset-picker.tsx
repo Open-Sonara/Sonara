@@ -95,14 +95,14 @@ function Body({ title, description, multiple, exclude, onPick }: { title: string
               const marks = presetMarks(preset).map((m) => m.label).join(" · ");
               return (
                 <li key={preset.ref} className={cn(items.length && "absolute top-0 left-0 w-full")} style={items.length ? { transform: `translateY(${row.start}px)`, height: ROW } : { height: ROW }}>
-                  <label className={cn("flex h-full cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-muted", had && "cursor-default opacity-60")}>
+                  <label className={cn("flex h-full cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-muted", had && "cursor-default hover:bg-transparent")}>
                     {multiple ? (
                       <Checkbox checked={had || on} disabled={had} onCheckedChange={() => toggle(preset)} aria-label={had ? `${preset.name}: in it already` : preset.name} />
                     ) : null}
                     <PresetPicture url={preset.preview_url} className="w-16 rounded-md" />
                     <span className="grid min-w-0 flex-1">
-                      <span className="truncate text-sm font-medium">{preset.name}</span>
-                      <span className="truncate text-xs text-muted-foreground">{[presetByline(preset), label(preset.category), marks].join(" · ")}</span>
+                      <span className={cn("truncate text-sm font-medium", had && "text-muted-foreground")}>{preset.name}</span>
+                      <span className="truncate text-xs text-muted-foreground">{[had ? "In it already" : null, presetByline(preset), label(preset.category), marks].filter(Boolean).join(" · ")}</span>
                     </span>
                     {!multiple && (
                       <Button size="sm" variant="outline" onClick={() => toggle(preset)}>

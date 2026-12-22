@@ -251,7 +251,11 @@ export function CollectionsPage() {
         <EmptyState
           icon={Library}
           title="No collections yet"
-          description="Put a few presets together: they take turns with every song, after a while, or at a quiet moment."
+          description={
+            canEdit
+              ? "Put a few presets together: they take turns with every song, after a while, or at a quiet moment."
+              : "Collections that people share on this server show up here. Making your own isn’t part of what your account may do."
+          }
           action={
             canEdit ? (
               <Button onClick={() => setCreating(true)}>

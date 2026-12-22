@@ -123,6 +123,7 @@ describe("the collections", () => {
     center.collections.mockResolvedValue({ items: [], next_cursor: null });
     page(<CollectionsPage />);
     expect(await screen.findByText("No collections yet")).toBeInTheDocument();
+    expect(screen.getByText(/Making your own isn’t part of what your account may do\./)).toBeInTheDocument();
     expect(screen.queryByTestId("viz-collection-new")).toBeNull();
     expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
@@ -160,6 +161,18 @@ describe("a collection", () => {
     expect(screen.getByRole("button", { name: "More weight for Aurora, now 2" })).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText("In order"));
     expect(screen.queryByRole("button", { name: /^More weight for/ })).toBeNull();
+  });
+
+  it("names presets added from the gallery before it's saved", async () => {
+    center.collection.mockResolvedValue(collection({ config: { ...collection().config, items: [{ ref: "builtin:aurora", weight: 1 }] }, presets: { "builtin:aurora": brief("builtin:aurora", "Aurora") } }));
+    page(<CollectionEditorPage />);
+    await userEvent.click(await screen.findByTestId("viz-collection-add"));
+    const picker = await screen.findByTestId("viz-preset-picker");
+    await userEvent.click(await within(picker).findByRole("checkbox", { name: "Minimal" }));
+    await userEvent.click(within(picker).getByTestId("viz-picker-add"));
+    expect(rows()).toEqual(["builtin:aurora", "builtin:minimal"]);
+    expect(within(screen.getByTestId("viz-collection-items")).getByRole("link", { name: "Minimal" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More for Minimal" })).toBeInTheDocument();
   });
 
   it("says when presets in it are gone, and takes them out", async () => {

@@ -52,7 +52,7 @@ import {
 import { presetMarks } from "@/lib/viz-app/center/gallery";
 import { useCanStartCollections, useGallery } from "@/lib/viz-app/center/hooks";
 import { startCollection } from "@/lib/viz-app/center/start";
-import { type CollectionConfig, type CollectionOrder, type CollectionSwitchOn, DEVICE_TYPES, type DeviceType, type VizCollectionDetail } from "@/lib/viz-app/center/types";
+import { type CollectionConfig, type CollectionOrder, type CollectionSwitchOn, DEVICE_TYPES, type DeviceType, type PresetBrief, type VizCollectionDetail } from "@/lib/viz-app/center/types";
 import { useCollection, useCopyCollection, useDeleteCollection, useResetCollection, useSaveCollection, useUpdateCollection } from "@/lib/viz-app/center/use-collections";
 import { vizKeys } from "@/lib/viz-app/keys";
 import { presetHref } from "@/lib/viz-app/nav";
@@ -133,9 +133,11 @@ function Editor({ collection }: { collection: VizCollectionDetail }) {
 
   const set = (changes: Partial<CollectionConfig>) => setDraft((d) => ({ ...d, config: { ...d.config, ...changes } }));
   const items = draft.config.items;
-  const known = collection.presets;
+  // The server names what was saved in it; what was just added comes from the gallery.
+  const listed = new Map((gallery.data?.items ?? []).map((p) => [p.ref, p] as const));
+  const known = (ref: string): PresetBrief | undefined => collection.presets[ref] ?? listed.get(ref);
   const missing = new Set(collection.missing);
-  const nameOf = (ref: string) => known[ref]?.name ?? (missing.has(ref) ? "A preset that’s gone" : "A preset");
+  const nameOf = (ref: string) => known(ref)?.name ?? (missing.has(ref) ? "A preset that’s gone" : "A preset");
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -287,7 +289,7 @@ function Editor({ collection }: { collection: VizCollectionDetail }) {
             testId="viz-collection-items"
           >
             {(item, moves) => {
-              const preset = known[item.ref];
+              const preset = known(item.ref);
               return (
                 <>
                   <PresetPicture url={preset?.preview_url ?? null} className="w-20 rounded-md" />
