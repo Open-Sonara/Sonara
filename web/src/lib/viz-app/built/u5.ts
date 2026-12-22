@@ -6,5 +6,5 @@
 export const BUILT = {
   /** `/visualizer/displays`: displays, overlays, and programs that follow along. */
   displays: true,
-  lights: false,
+  lights: true,
 };
