@@ -71,6 +71,8 @@ interface Media {
 let players = new Map<HTMLMediaElement, Media>();
 /** How long a song takes to load (ms). */
 let loadingTakes = 100;
+/** Where a song that starts playing is when "playing" arrives (s): a busy browser tells it a moment late. */
+let playingLate = 0;
 const names = ["currentTime", "duration", "paused", "ended", "readyState", "playbackRate"] as const;
 const originals = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)!]));
 
@@ -85,6 +87,7 @@ const tell = (el: HTMLMediaElement, ...events: string[]) => setTimeout(() => eve
 function install() {
   players = new Map();
   loadingTakes = 100;
+  playingLate = 0;
   const define = (name: (typeof names)[number], get: (m: Media) => unknown, set?: (el: HTMLMediaElement, value: number) => void) =>
     Object.defineProperty(HTMLMediaElement.prototype, name, {
       configurable: true,
@@ -118,6 +121,7 @@ function install() {
     setTimeout(() => {
       if (this.getAttribute("src") !== src) return;
       of(this).ready = true;
+      if (!of(this).paused) of(this).at += playingLate;
       for (const name of ["loadedmetadata", "durationchange", "canplay", ...(of(this).paused ? [] : ["playing"])]) this.dispatchEvent(new Event(name));
     }, loadingTakes);
   });
@@ -196,6 +200,14 @@ afterEach(async () => {
 });
 
 describe("what the player reports", () => {
+  it("a song begun from its start as heard from the start, though \"playing\" arrives a moment late", async () => {
+    playingLate = 0.009;
+    await start([track(1), track(2)]);
+    await listen(20);
+    await does(() => player().next());
+    expect(plays()[0]).toMatchObject({ track_id: "t1", final: true, start_position_ms: 0 });
+  });
+
   it("one play per song, with what it knows about it", async () => {
     await start([track(1), track(2)], { source: { kind: "mix", ref: "daily-1" } });
     await listen(LENGTH + 30);

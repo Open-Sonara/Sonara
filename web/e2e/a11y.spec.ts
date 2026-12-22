@@ -45,7 +45,7 @@ for (const theme of ["dark", "light"] as const) {
       test.use({ viewport: { width, height: width === 360 ? 780 : 900 }, colorScheme: theme });
 
       test("pages, dialogs and the player have no serious or critical axe findings", async ({ page, browser, baseURL }, testInfo) => {
-        test.setTimeout(240_000);
+        test.setTimeout(360_000); // CI's machines take about twice as long as a developer's
         const findings: Finding[] = [];
         const mobile = width === 360;
 
@@ -86,89 +86,6 @@ for (const theme of ["dark", "light"] as const) {
           await visit("/search?q=a", "search", async () => void (await expect(page.getByRole("combobox", { name: "Search your library" })).toBeVisible()));
           await visit("/insights?period=lifetime", "insights", async () => void (await expect(page.getByTestId("insights-over-time").or(page.getByText("Nothing played yet"))).toBeVisible()));
           await visit("/insights/settings", "insights settings", async () => void (await expect(page.getByTestId("insights-preferences")).toBeVisible()));
-          // Phase 44: the Visualizer's center (each of its builders adds their own pages)
-          await visit("/visualizer?preset=builtin%3Aaurora", "visualizer", async () => {
-            await expect(page.getByTestId("viz-opened").getByTestId("viz-preset")).toBeVisible();
-            await expect(page.getByTestId("viz-presets").getByTestId("viz-preset").first()).toBeVisible();
-          });
-          await visit("/visualizer?category=spectrum", "visualizer preset dialog", async () => {
-            await page.getByTestId("viz-presets").getByTestId("viz-preset-menu").first().click();
-            await page.getByTestId("viz-menu-details").click();
-            await expect(page.getByTestId("viz-preset-dialog")).toBeVisible();
-          });
-          await visit("/visualizer/collections", "visualizer collections", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Collections" })).toBeVisible()));
-          const vizCollection = (await (await page.request.post("/api/v1/visualizer/collections", { data: { name: unique("A11y collection"), config: { items: [{ ref: "builtin:aurora", weight: 1 }, { ref: "builtin:minimal", weight: 2 }], order: "weighted" } }, headers })).json()) as { id: string };
-          try {
-            await visit(`/visualizer/collections/${vizCollection.id}`, "visualizer collection", async () => void (await expect(page.getByTestId("viz-collection-items")).toBeVisible()));
-          } finally {
-            await page.request.delete(`/api/v1/visualizer/collections/${vizCollection.id}`, { headers });
-          }
-          await visit("/visualizer/rules", "visualizer rules", async () => void (await expect(page.getByTestId("viz-rules").or(page.getByText("No rules yet"))).toBeVisible()));
-          await visit("/visualizer/settings", "visualizer settings", async () => void (await expect(page.getByTestId("viz-flashing")).toBeVisible()));
-          // Phase 44 (U4): timelines, the list and the editor with a marker selected and the list of everything open
-          if (tracks.items[0]) {
-            const doc = { format: "sonara.visualizer.timeline", version: 1, meta: { name: unique("A11y timeline") }, markers: [{ id: "chorus", time: 2, kind: "chorus", label: "", basis: "person" }], tracks: [{ id: "preset", target: "preset", enabled: true, keys: [{ time: 0, value: "builtin:aurora", ease: "hold" }] }] };
-            const timeline = (await (await page.request.post("/api/v1/visualizer/timelines", { data: { track_id: tracks.items[0].id, document: doc, enabled: false }, headers })).json()) as { timeline: { id: string } };
-            try {
-              await visit("/visualizer/timelines", "visualizer timelines", async () => void (await expect(page.getByTestId("viz-timelines")).toBeVisible()));
-              await visit(`/visualizer/timelines/${timeline.timeline.id}`, "visualizer timeline editor", async () => {
-                if (mobile) {
-                  // Narrower than the strip needs: the list is the editor.
-                  await page.getByTestId("viz-entry-row").first().click();
-                  await expect(page.getByTestId("viz-entry-form")).toBeVisible();
-                  return;
-                }
-                await page.getByTestId("viz-timeline-marker").first().click();
-                await expect(page.getByTestId("viz-entry-form")).toBeVisible();
-                await page.getByTestId("viz-timeline-list-toggle").click();
-                await expect(page.getByTestId("viz-entry-list")).toBeVisible();
-              });
-            } finally {
-              await page.request.delete(`/api/v1/visualizer/timelines/${timeline.timeline.id}`, { headers });
-            }
-          }
-          // Phase 44 (U5): displays and overlays, an overlay's builder, lights, adding a light, a display, a playlist's own picture
-          await visit("/visualizer/displays", "visualizer displays", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Who may follow your music" })).toBeVisible()));
-          const vizOverlay = await page.request.post("/api/v1/visualizer/overlays", { data: { name: unique("A11y overlay") }, headers });
-          if (vizOverlay.ok()) {
-            const { id } = (await vizOverlay.json()) as { id: string };
-            try {
-              await visit(`/visualizer/displays/overlays/${id}`, "visualizer overlay builder", async () => void (await expect(page.getByTestId("overlay-preview")).toBeVisible()));
-            } finally {
-              await page.request.delete(`/api/v1/visualizer/overlays/${id}`, { headers });
-            }
-          }
-          await visit("/visualizer/lights", "visualizer lights", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Your lights" })).toBeVisible()));
-          await visit("/visualizer/lights/devices/new", "visualizer new light", async () => {
-            await page.getByRole("radio", { name: /Home Assistant/ }).check();
-            await page.getByRole("textbox", { name: "Address" }).fill("http://192.168.7.11:8123");
-            await expect(page.getByText(/token travels unencrypted/)).toBeVisible();
-          });
-          await visit("/visualizer-display", "visualizer display", async () => void (await expect(page.getByTestId("display-status")).toBeVisible()));
-          await visit(`/playlists/${playlist.id}`, "visualizer for a playlist", async () => {
-            await expect(page.getByTestId("playlist-entries").getByTestId("track-row").first()).toBeVisible();
-            const more = page.getByRole("button", { name: /^More actions for / }).first();
-            await more.click();
-            const item = page.getByRole("menuitem", { name: "Visualizer for this playlist…" });
-            if (await item.isVisible().catch(() => false)) {
-              await item.click();
-              await expect(page.getByTestId("viz-for-dialog")).toBeVisible();
-            } else await page.keyboard.press("Escape");
-          });
-          // The preset editor (U3): every part, on a phone the summaries that say they need a wider screen, and the layer picker.
-          await visit("/visualizer/edit/builtin%3Aaurora", "visualizer editor", async () => void (await expect(page.getByTestId("viz-edit-simple")).toBeVisible()));
-          for (const [tab, id] of [["Layers", "viz-edit-layers"], ["React to music", "viz-edit-react"], ["Nodes", "viz-edit-nodes"], ["Controls", "viz-edit-controls"], ["Details", "viz-edit-details"]] as const) {
-            await page.getByRole("tab", { name: tab }).click();
-            await expect(page.getByTestId(id).or(page.getByTestId("viz-edit-wider"))).toBeVisible();
-            await audit(page, `visualizer editor: ${tab}`, findings);
-          }
-          if (!mobile) {
-            await page.getByRole("tab", { name: "Layers" }).click();
-            await page.getByTestId("viz-add-layer").click();
-            await expect(page.getByTestId("viz-layer-picker")).toBeVisible();
-            await audit(page, "visualizer editor: layer picker", findings, '[data-testid="viz-layer-picker"]');
-            await page.keyboard.press("Escape");
-          }
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
@@ -488,6 +405,115 @@ for (const theme of ["dark", "light"] as const) {
           if (compositionId) await page.request.delete(`/api/v1/compositions/${compositionId}`, { headers });
           if (moduleId) await removeModule(page.request, moduleId, headers);
           if (compilationId) await page.request.delete(`/api/v1/compilations/${compilationId}?remove_virtual_tracks=true`, { headers });
+        }
+        await report(testInfo, findings);
+      });
+
+      // Phase 44: the Visualizer's center, in a test of its own (with the rest, one test took longer than CI's machines allow).
+      test("the Visualizer's pages and dialogs have no serious or critical axe findings", async ({ page }, testInfo) => {
+        test.setTimeout(240_000);
+        const findings: Finding[] = [];
+        const mobile = width === 360;
+        await login(page);
+        const headers = { "X-CSRF-Token": await csrf(page) };
+        const prefs = await (await page.request.get("/api/v1/me/preferences")).json();
+        await page.request.put("/api/v1/me/preferences", { data: { ...prefs, theme, accent_color: null }, headers });
+        const tracks = (await (await page.request.get("/api/v1/tracks?limit=3&sort=title")).json()) as { items: { id: string }[] };
+        const made = await page.request.post("/api/v1/playlists", { data: { name: unique("A11y playlist"), track_ids: tracks.items.map((t) => t.id) }, headers });
+        const playlist = (await made.json()) as { id: string; name: string };
+        try {
+          await page.reload();
+          const visit = async (path: string, name: string, ready: () => Promise<void>) => {
+            await page.goto(path);
+            await ready();
+            await audit(page, name, findings);
+          };
+          await visit("/visualizer?preset=builtin%3Aaurora", "visualizer", async () => {
+            await expect(page.getByTestId("viz-opened").getByTestId("viz-preset")).toBeVisible();
+            await expect(page.getByTestId("viz-presets").getByTestId("viz-preset").first()).toBeVisible();
+          });
+          await visit("/visualizer?category=spectrum", "visualizer preset dialog", async () => {
+            await page.getByTestId("viz-presets").getByTestId("viz-preset-menu").first().click();
+            await page.getByTestId("viz-menu-details").click();
+            await expect(page.getByTestId("viz-preset-dialog")).toBeVisible();
+          });
+          await visit("/visualizer/collections", "visualizer collections", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Collections" })).toBeVisible()));
+          const vizCollection = (await (await page.request.post("/api/v1/visualizer/collections", { data: { name: unique("A11y collection"), config: { items: [{ ref: "builtin:aurora", weight: 1 }, { ref: "builtin:minimal", weight: 2 }], order: "weighted" } }, headers })).json()) as { id: string };
+          try {
+            await visit(`/visualizer/collections/${vizCollection.id}`, "visualizer collection", async () => void (await expect(page.getByTestId("viz-collection-items")).toBeVisible()));
+          } finally {
+            await page.request.delete(`/api/v1/visualizer/collections/${vizCollection.id}`, { headers });
+          }
+          await visit("/visualizer/rules", "visualizer rules", async () => void (await expect(page.getByTestId("viz-rules").or(page.getByText("No rules yet"))).toBeVisible()));
+          await visit("/visualizer/settings", "visualizer settings", async () => void (await expect(page.getByTestId("viz-flashing")).toBeVisible()));
+          // Phase 44 (U4): timelines, the list and the editor with a marker selected and the list of everything open
+          if (tracks.items[0]) {
+            const doc = { format: "sonara.visualizer.timeline", version: 1, meta: { name: unique("A11y timeline") }, markers: [{ id: "chorus", time: 2, kind: "chorus", label: "", basis: "person" }], tracks: [{ id: "preset", target: "preset", enabled: true, keys: [{ time: 0, value: "builtin:aurora", ease: "hold" }] }] };
+            const timeline = (await (await page.request.post("/api/v1/visualizer/timelines", { data: { track_id: tracks.items[0].id, document: doc, enabled: false }, headers })).json()) as { timeline: { id: string } };
+            try {
+              await visit("/visualizer/timelines", "visualizer timelines", async () => void (await expect(page.getByTestId("viz-timelines")).toBeVisible()));
+              await visit(`/visualizer/timelines/${timeline.timeline.id}`, "visualizer timeline editor", async () => {
+                if (mobile) {
+                  // Narrower than the strip needs: the list is the editor.
+                  await page.getByTestId("viz-entry-row").first().click();
+                  await expect(page.getByTestId("viz-entry-form")).toBeVisible();
+                  return;
+                }
+                await page.getByTestId("viz-timeline-marker").first().click();
+                await expect(page.getByTestId("viz-entry-form")).toBeVisible();
+                await page.getByTestId("viz-timeline-list-toggle").click();
+                await expect(page.getByTestId("viz-entry-list")).toBeVisible();
+              });
+            } finally {
+              await page.request.delete(`/api/v1/visualizer/timelines/${timeline.timeline.id}`, { headers });
+            }
+          }
+          // Phase 44 (U5): displays and overlays, an overlay's builder, lights, adding a light, a display, a playlist's own picture
+          await visit("/visualizer/displays", "visualizer displays", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Who may follow your music" })).toBeVisible()));
+          const vizOverlay = await page.request.post("/api/v1/visualizer/overlays", { data: { name: unique("A11y overlay") }, headers });
+          if (vizOverlay.ok()) {
+            const { id } = (await vizOverlay.json()) as { id: string };
+            try {
+              await visit(`/visualizer/displays/overlays/${id}`, "visualizer overlay builder", async () => void (await expect(page.getByTestId("overlay-preview")).toBeVisible()));
+            } finally {
+              await page.request.delete(`/api/v1/visualizer/overlays/${id}`, { headers });
+            }
+          }
+          await visit("/visualizer/lights", "visualizer lights", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Your lights" })).toBeVisible()));
+          await visit("/visualizer/lights/devices/new", "visualizer new light", async () => {
+            await page.getByRole("radio", { name: /Home Assistant/ }).check();
+            await page.getByRole("textbox", { name: "Address" }).fill("http://192.168.7.11:8123");
+            await expect(page.getByText(/token travels unencrypted/)).toBeVisible();
+          });
+          await visit("/visualizer-display", "visualizer display", async () => void (await expect(page.getByTestId("display-status")).toBeVisible()));
+          await visit(`/playlists/${playlist.id}`, "visualizer for a playlist", async () => {
+            await expect(page.getByTestId("playlist-entries").getByTestId("track-row").first()).toBeVisible();
+            const more = page.getByRole("button", { name: /^More actions for / }).first();
+            await more.click();
+            const item = page.getByRole("menuitem", { name: "Visualizer for this playlist…" });
+            if (await item.isVisible().catch(() => false)) {
+              await item.click();
+              await expect(page.getByTestId("viz-for-dialog")).toBeVisible();
+            } else await page.keyboard.press("Escape");
+          });
+          // The preset editor (U3): every part, on a phone the summaries that say they need a wider screen, and the layer picker.
+          await visit("/visualizer/edit/builtin%3Aaurora", "visualizer editor", async () => void (await expect(page.getByTestId("viz-edit-simple")).toBeVisible()));
+          for (const [tab, id] of [["Layers", "viz-edit-layers"], ["React to music", "viz-edit-react"], ["Nodes", "viz-edit-nodes"], ["Controls", "viz-edit-controls"], ["Details", "viz-edit-details"]] as const) {
+            await page.getByRole("tab", { name: tab }).click();
+            await expect(page.getByTestId(id).or(page.getByTestId("viz-edit-wider"))).toBeVisible();
+            await audit(page, `visualizer editor: ${tab}`, findings);
+          }
+          if (!mobile) {
+            await page.getByRole("tab", { name: "Layers" }).click();
+            await page.getByTestId("viz-add-layer").click();
+            await expect(page.getByTestId("viz-layer-picker")).toBeVisible();
+            await audit(page, "visualizer editor: layer picker", findings, '[data-testid="viz-layer-picker"]');
+            await page.keyboard.press("Escape");
+          }
+        } finally {
+          await page.request.put("/api/v1/me/preferences", { data: prefs, headers });
+          await closeSidePanel(page);
+          await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
         }
         await report(testInfo, findings);
       });
