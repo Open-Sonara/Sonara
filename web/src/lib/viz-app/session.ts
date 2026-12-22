@@ -9,13 +9,15 @@
  * every call into it from the app is caught, so a picture that fails ends as a simpler picture and a sentence.
  * Not desktop-synced; no `next/*` imports.
  */
+import { tracksApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
-import type { Lyrics } from "@/lib/api/types";
+import type { Lyrics, VideoLink } from "@/lib/api/types";
 import type { LyricsPrefs } from "@/lib/player/lyrics-display";
 import { analysisSupport, NO_SOUND_PROCESSING, NO_WEB_AUDIO } from "@/lib/player/analysis-tap";
 import type { PlaybackContext, Track } from "@/lib/player/types";
+import { openVideo } from "@/lib/videos/switch";
 import { onVideoPicture, stageVideo, videoPicture } from "@/lib/videos/video-picture";
-import { parseStored } from "@/lib/visualizer/analysis/codec";
+import { parseStored, type StoredAnalysis } from "@/lib/visualizer/analysis/codec";
 import type { AnalysisHub } from "@/lib/visualizer/analysis/hub";
 import { createStoredSource, type StoredSource } from "@/lib/visualizer/analysis/sources/stored";
 import { BUILTIN, loadBuiltin } from "@/lib/visualizer/presets/index";
@@ -24,13 +26,16 @@ import { cleanSafety, type SafetySettings } from "@/lib/visualizer/render/safety
 import { createStage, NO_MEDIA, type Stage, type StageStatus } from "@/lib/visualizer/render/stage";
 import type { Insets, StageMedia } from "@/lib/visualizer/render/types";
 import { Watchdog } from "@/lib/visualizer/render/watchdog";
+import { DEFAULT_TRANSITION } from "@/lib/visualizer/transitions/index";
 import { CATALOG } from "@/lib/visualizer/scene/catalog";
 import { applyControls, controlValue } from "@/lib/visualizer/scene/controls";
 import { targetIn } from "@/lib/visualizer/scene/live";
-import { resolvePalette } from "@/lib/visualizer/scene/palette";
+import { type PaletteInputs, resolvePalette } from "@/lib/visualizer/scene/palette";
 import type { ParamValue } from "@/lib/visualizer/scene/schema";
+import type { ChoiceTarget } from "@/lib/visualizer/scene/timeline";
 import type { PaletteSpec, PresetDocument, TransitionSpec } from "@/lib/visualizer/scene/types";
 import { vizApi } from "./api";
+import type { CaptureSource } from "./capture/record";
 import { fallbackRefs, type Held, holds, refusal, refusalText, Rotation } from "./choice";
 import type { VizCommand, VizCommandResult } from "./commands";
 import { cachedDevice, keepDevice, type Measured, proposeProfile } from "./device";
@@ -39,10 +44,15 @@ import { pageHub } from "./hub";
 import { livePalette, livePreset, liveMode, liveReport, sharePageHub } from "./live/player";
 import type { Report } from "./live/protocol";
 import { stageFonts, stageLyrics } from "./media";
+import { vizBuilt } from "./nav";
 import { type CoverColors, coverColors, paletteInputs, personPalette, themeColors } from "./palette";
-import { isAnalysis, isPending, type PickAnswer, playerApi, type ResolvedCollection, type VizCapabilitiesAnswer } from "./player-api";
-import { resetVizStatus, useVizPlayer, type VizBasis, type VizCause, type VizPlace, type VizQuickControl } from "./player";
+import { isAnalysis, isPending, PALETTE_CONTEXTS, type PaletteContext, type PickAnswer, playerApi, type ResolvedCollection, type VizCapabilitiesAnswer } from "./player-api";
+import { leaveVizForPage, onVizEvent, openViz, resetVizStatus, useVizPlayer, type VizBasis, type VizCause, type VizPlace, type VizQuickControl, type VizTimelineInfo } from "./player";
+import { choosePreset, presetKeyTime, type TimelinePick, TimelinePlayback, timelinePresetAt, whyTimeline } from "./timelines/play";
+import { paletteFromKey } from "./timelines/preview-stage";
 import type { PresetRef, VizDeviceSettings, VizPreset, VizPresetDetail, VizQuality, VizSettings } from "./types";
+import { usePlayerStore } from "@/stores/player-store";
+import { useVideoStore } from "@/stores/video-store";
 
 // --- what the page tells the session ----------------------------------------------------------------------------------
 
@@ -64,6 +74,13 @@ export interface SessionInputs {
   lyricsPrefs: Pick<LyricsPrefs, "word_highlight" | "estimate_words">;
   /** The person's presets in the order of the gallery: what "next" and "previous" go through. */
   presets: readonly VizPreset[];
+  /** The ids of the songs after this one in this device's queue (none while another device plays): their timelines come first. */
+  upcoming: readonly string[];
+  /**
+   * The music video of this device's song, when it has one (`useVideoLink`), and whether it can take over while the song
+   * plays on (`canHandOff`): what a rule's "video" mode opens.
+   */
+  video: { trackId: string; link: VideoLink; handoff: boolean } | null;
   /** The system or Sonara's theme asks for less movement. */
   reducedMotion: boolean;
   /** Changes when the look changes: fonts and theme colors are read again. */
@@ -84,6 +101,8 @@ const EMPTY: SessionInputs = {
   lyrics: null,
   lyricsPrefs: { word_highlight: true, estimate_words: false },
   presets: [],
+  upcoming: [],
+  video: null,
   reducedMotion: false,
   themeKey: "",
 };
@@ -95,6 +114,8 @@ export interface ChooseOptions {
   /** The person said yes to strong flashing just now. */
   consented?: boolean;
   transition?: TransitionSpec;
+  /** "beat": the change waits for the next beat (at most 2 s): collections and timelines, where the song's beats are known. */
+  at?: "now" | "beat";
 }
 
 export type ChooseResult = "done" | "not_found" | "needs_consent" | "refused" | "failed" | "off";
@@ -136,8 +157,16 @@ const DOC_KEEP_BYTES = 200_000;
 /** A picture that is closed lets go of its stage after this long, so moving between places doesn't start it again. */
 const LINGER_MS = 1_500;
 const TICK_MS = 1_000;
+/** A song's beats that couldn't be fetched (no connection) are asked for again after this long. */
+const RHYTHM_RETRY_MS = 30_000;
 /** Before asking the server for a stored analysis, live analysis has this long to come. */
 const LIVE_GRACE_MS = 1_500;
+/** A new song's preset waits this long at most for its timeline to be known (the queue's are asked for ahead). */
+const TIMELINE_WAIT_MS = 2_000;
+/** A timeline's transition key lasts this long (seconds), as in the editor's preview. */
+const TIMELINE_TRANSITION_S = 1.2;
+/** "Why this preset?" when nothing chose one for the song. */
+const FALLBACK_WHY = "No rule, timeline or collection chose one for this song, so this device’s usual preset shows.";
 
 const quiet = <T>(work: () => T, otherwise: T): T => {
   try {
@@ -217,6 +246,37 @@ export class PlayerSession {
   private fontsFor = "";
   private mode: VizPlace | null = null;
   private dimmed = false;
+  /** What the stage was given (media, colors, limits): what "Save a picture or clip" draws a second time. */
+  private media: Partial<StageMedia> = {};
+  private given: { palette: PaletteSpec | null; inputs: PaletteInputs | undefined; safety: SafetySettings | null } = { palette: null, inputs: undefined, safety: null };
+
+  /** Timelines: which one plays with which song (one per session), the one on the stage, and what it chose last. */
+  private readonly timelines = new TimelinePlayback();
+  private timeline: TimelinePick | null = null;
+  private timelineReady: Promise<void> | null = null;
+  /** While timelines are asked for again after a change elsewhere: what plays stays until the answer is there. */
+  private timelinesRefreshing = false;
+  private timelineShowing: PresetRef | null = null;
+  private timelinePalette: string | null = null;
+  private timelineTransition: TransitionSpec | undefined;
+  /** The song for which the person picked a timeline after choosing a preset: the timeline's presets show then. */
+  private yielded: string | null = null;
+
+  /** The song's beat grid and the starts of its quiet parts (stored analysis): collections count with them. */
+  private rhythm: { trackId: string; beats: readonly number[]; quiet: readonly number[]; sections: number } | null = null;
+  /** Beats and quiet parts since the collection's last switch, counted where the song is (once a second). */
+  private counted: { trackId: string | null; at: number | null; beats: number; quietBegan: boolean } = { trackId: null, at: null, beats: 0, quietBegan: false };
+  private rhythmAsked: { trackId: string; at: number } | null = null;
+
+  /** A rule's mode, once per song: what it did ("Why this preset?" says it), and where the picture was before. */
+  private modeFor: string | null = null;
+  private modeSaid: { trackId: string; text: string } | null = null;
+  private ruleMoved: { from: VizPlace } | null = null;
+  private gaveWay: { place: VizPlace; trackId: string } | null = null;
+
+  /** The song's genres and the colors of what plays (playlist, album, collection, Blend), asked for when a palette wants them. */
+  private genres: { trackId: string; names: string[] | null } | null = null;
+  private contextColors: { key: string; colors: CoverColors | null } | null = null;
 
   constructor() {
     this.held = this.readHeld();
@@ -226,7 +286,20 @@ export class PlayerSession {
         // Ambient shows the song under its clock: the preset's own title steps back there.
         if (s.lyrics !== prev.lyrics || (s.mode !== prev.mode && (s.mode === "ambient" || prev.mode === "ambient"))) void this.redress();
       }),
-      onVideoPicture((picture) => this.stage?.setMedia({ video: stageVideo(picture) })),
+      onVideoPicture((picture) => this.give({ video: stageVideo(picture) })),
+      this.timelines.onChange(() => this.applyTimeline(true)),
+      onVizEvent((event) => {
+        if (event === null) void this.refreshTimelines(null);
+        else if (event.type === "visualizer.settings.updated" && event.payload?.what === "timelines") {
+          const id = event.payload.timeline_id;
+          void this.refreshTimelines(typeof id === "string" ? id : null);
+        }
+      }),
+      () => this.timelines.dispose(),
+      // A rule's music video took the picture's place: when it's done, the picture comes back where it was.
+      useVideoStore.subscribe((s, prev) => {
+        if (prev.active && !s.active) this.videoClosed();
+      }),
     );
     this.modeChanged(useVizPlayer.getState().mode);
   }
@@ -245,7 +318,12 @@ export class PlayerSession {
       if (inputs.themeKey !== before.themeKey) void this.applyFonts();
       const trackId = inputs.track?.id ?? null;
       if (trackId !== this.trackId) this.trackChanged(trackId);
-      else if (inputs.track !== before.track || inputs.next !== before.next) this.applyTrack();
+      else {
+        if (inputs.track !== before.track || inputs.next !== before.next) this.applyTrack();
+        if (inputs.upcoming.join() !== before.upcoming.join()) void this.prepareTimelines();
+        if (inputs.video !== before.video) this.applyMode();
+      }
+      if (inputs.context?.type !== before.context?.type || inputs.context?.id !== before.context?.id) this.applyPalette();
       if (inputs.lyrics !== before.lyrics || inputs.lyricsPrefs !== before.lyricsPrefs) this.applyLyrics();
       if (inputs.settings && before.settings && wishesChanged(inputs.settings, before.settings)) void this.redress();
       if (inputs.on !== before.on && !inputs.on) this.publishStage();
@@ -276,7 +354,7 @@ export class PlayerSession {
     const surface = this.surfaces.find((s) => s.element === element);
     if (!surface) return;
     surface.insets = insets;
-    if (this.surfaces.at(-1) === surface) this.stage?.setMedia({ insets });
+    if (this.surfaces.at(-1) === surface) this.give({ insets });
   }
 
   /** Shows a preset. A person's choice holds as they set it; everything else until the next song. */
@@ -301,6 +379,7 @@ export class PlayerSession {
     if (this.rotation && !this.held) {
       const item = step > 0 ? this.rotation.advance() : this.rotation.back();
       this.rotationSince = performance.now();
+      this.counted = { ...this.counted, beats: 0, quietBegan: false };
       return item ? this.show(item.ref, { cause: cause === "person" ? "person" : "rotation", deliberate: cause === "person" }) : "not_found";
     }
     const list = this.inputs.presets.filter((p) => p.ref === this.shown?.ref || !refusal(p.ref, { flashing: p.flashing, category: p.category }, "rotation", this.allowed()));
@@ -335,7 +414,6 @@ export class PlayerSession {
     this.publishBlocked();
   }
 
-  /** Presets that stopped three times on this device (safe mode), the latest first. Also in `useVizPlayer().blocked`. */
   /**
    * Moves one of the preset's own controls (`useVizPlayer().quick`): the picture changes at once, other devices follow,
    * and it is kept as the person's value of that control (the preset's marks) a moment later.
@@ -364,9 +442,61 @@ export class PlayerSession {
     this.saveControls(shown.ref, null);
   }
 
+  /** Presets that stopped three times on this device (safe mode), the latest first. Also in `useVizPlayer().blocked`. */
   blockedPresets(): PresetRef[] {
     this.publishBlocked();
     return useVizPlayer.getState().blocked;
+  }
+
+  /**
+   * Plays a timeline with the song this time (`null`: none this time; `undefined`: what plays by itself again). Picking
+   * one is the person's choice too: for this song, a preset they chose before steps back for it.
+   */
+  async chooseTimeline(id: string | null | undefined): Promise<void> {
+    const trackId = this.trackId;
+    if (!trackId) return;
+    this.yielded = id ? trackId : null;
+    // What plays stays until the picked one's document is there.
+    this.timelinesRefreshing = true;
+    try {
+      if (id === undefined) this.timelines.unchoose(trackId);
+      else await this.timelines.choose(trackId, id);
+    } catch {
+      // What played goes on.
+    } finally {
+      this.timelinesRefreshing = false;
+      this.applyTimeline(true);
+    }
+  }
+
+  /** What "Save a picture or clip" saves from (`lib/viz-app/capture/record.ts`): the picture on screen now, or null. */
+  captureSource(): CaptureSource | null {
+    const { stage, hub } = this;
+    if (!stage || !hub) return null;
+    const status = stage.status;
+    const doc = stage.document;
+    const backend = this.inputs.device.backend;
+    return {
+      stage,
+      hub,
+      preset: doc ? { ref: status.ref ?? this.shown?.ref ?? null, doc } : null,
+      palette: this.given.palette,
+      paletteInputs: this.given.inputs,
+      timeline: this.timeline?.document ?? null,
+      safety: this.given.safety ?? cleanSafety(this.inputs.settings?.safety ?? null),
+      // A saved picture has no controls over it.
+      media: { ...this.media, insets: NO_INSETS },
+      title: this.inputs.track?.title ?? null,
+      backend: backend === "automatic" ? "auto" : backend,
+      // The lightweight picture can't be saved: because of the device, or because the preset stopped.
+      lite: status.backend === "lite" ? (status.lite ?? status.reason ?? "The preset stopped, and a lighter picture runs instead.") : null,
+      rest: () => {
+        quiet(() => stage.pause(), undefined);
+        return () => {
+          if (this.stage === stage && this.inputs.device.profile !== "off") quiet(() => stage.resume(), undefined);
+        };
+      },
+    };
   }
 
   /** A workflow's command (docs/API.md "Commands to a device's Visualizer"). Decided at once, not when the picture is ready. */
@@ -532,11 +662,14 @@ export class PlayerSession {
           this.hub = hub;
         }
         const hub = this.hub;
+        this.media = { ...NO_MEDIA, image: (id) => this.image(id) };
         const stage = createStage(null, {
           hub,
-          media: { ...NO_MEDIA, image: (id) => this.image(id) },
+          media: this.media,
           env: { watchdog: this.watchdog },
           onStatus: (status) => this.stageStatus(status),
+          // The timeline of the song, evaluated by position: a preset, colors, a transition.
+          onChoice: (target, value) => this.timelineChoice(target, value),
         });
         this.stage = stage;
         this.qualityKey = "";
@@ -547,7 +680,7 @@ export class PlayerSession {
         void this.applyFonts();
         this.trackChanged(this.inputs.track?.id ?? null);
         this.applyLyrics();
-        this.stage.setMedia({ video: stageVideo(videoPicture()) });
+        this.give({ video: stageVideo(videoPicture()) });
         this.attachTop();
         this.ticking ??= setInterval(() => this.tick(), TICK_MS);
         this.publishBlocked();
@@ -567,9 +700,15 @@ export class PlayerSession {
     const top = this.surfaces.at(-1) ?? null;
     quiet(() => {
       this.stage?.attach(top?.element ?? null);
-      this.stage?.setMedia({ insets: top?.insets ?? NO_INSETS });
+      this.give({ insets: top?.insets ?? NO_INSETS });
       this.hookContext();
     }, undefined);
+  }
+
+  /** Gives the stage media, and keeps what it was given. */
+  private give(media: Partial<StageMedia>): void {
+    this.media = { ...this.media, ...media };
+    this.stage?.setMedia(media);
   }
 
   /** Lets go of everything: the stage, timers, the shared hub. The hub itself stays for the page. */
@@ -586,6 +725,16 @@ export class PlayerSession {
     this.rotation = null;
     this.picked = null;
     this.trackId = null;
+    this.media = {};
+    this.given = { palette: null, inputs: undefined, safety: null };
+    this.timeline = null;
+    this.timelineShowing = null;
+    this.timelinePalette = null;
+    this.timelineTransition = undefined;
+    this.rhythm = null;
+    this.counted = { trackId: null, at: null, beats: 0, quietBegan: false };
+    // `modeFor` stays: a song whose video took the picture's place doesn't send it away again when it comes back.
+    this.ruleMoved = null;
     this.steering = { palette: null, look: null, quality: null };
     quiet(() => sharePageHub(null), undefined);
     if (this.held?.cause === "flow") this.held = null;
@@ -602,7 +751,13 @@ export class PlayerSession {
     quiet(() => {
       this.publishBasis();
       this.lookForAnalysis();
+      this.lookForRhythm();
+      this.countRhythm();
+      // Back before the timeline's first preset (a seek): the timeline says nothing there, so the usual order decides.
+      if (this.shownCause === "timeline" && this.timelineRef() === null && !this.timelineShowing) void this.decide(false);
       this.turn(false);
+      // A quiet part counts in the second it began.
+      this.counted.quietBegan = false;
       const now = performance.now();
       if (this.shown && this.hub?.playing && this.mode !== null) this.usageSeconds += (now - (this.usageAt || now)) / 1000;
       this.usageAt = now;
@@ -621,11 +776,19 @@ export class PlayerSession {
     }
     this.held = null;
     this.keepHeld();
+    const trackId = this.trackId;
+    // The song's timeline comes before rules, collections and the default: the queue's are known ahead, a first one
+    // is waited for a moment (together with the server's pick).
+    const timeline = withTimeout(this.timelineReady ?? Promise.resolve(), TIMELINE_WAIT_MS, undefined);
     if (this.rotation && !first) {
-      this.turn(true);
+      await timeline;
+      if (this.trackId === trackId) this.turn(true);
       return;
     }
-    const answer = await this.pick();
+    const [answer] = await Promise.all([this.pick(), timeline]);
+    if (this.trackId !== trackId) return;
+    this.applyMode();
+    if (await this.showTimeline()) return;
     if (answer?.collection) {
       try {
         const resolved = await playerApi.resolved(answer.collection.id, this.inputs.deviceId);
@@ -633,8 +796,27 @@ export class PlayerSession {
       } catch {
         // Then the device's own order.
       }
-    } else if (answer?.preset && (await this.show(answer.preset.ref, { cause: CAUSE_OF_PICK[answer.by] ?? "fallback", transition: transitionOf(answer.transition) })) === "done") return;
-    for (const ref of this.fallbacks()) if ((await this.show(ref, { cause: "fallback" })) === "done") return;
+    } else if (answer?.preset && (await this.show(answer.preset.ref, { cause: CAUSE_OF_PICK[answer.by] ?? "fallback", transition: transitionOf(answer.transition) })) === "done") {
+      this.sayWhy(answer.reason || null);
+      return;
+    }
+    const theme = this.inputs.capabilities?.theme;
+    for (const ref of this.fallbacks()) {
+      if ((await this.show(ref, { cause: "fallback", transition: ref === theme?.preset ? transitionOf(theme.transition) : undefined })) === "done") {
+        this.sayWhy(answer && answer.preset?.ref === ref ? answer.reason || FALLBACK_WHY : FALLBACK_WHY);
+        return;
+      }
+    }
+  }
+
+  /** "Why this preset?", with what a rule's mode did for this song. */
+  private sayWhy(why: string | null): void {
+    useVizPlayer.setState({ why: this.withMode(why) });
+  }
+
+  private withMode(why: string | null): string | null {
+    const mode = this.modeSaid?.trackId === this.trackId ? this.modeSaid.text : null;
+    return [why, mode].filter(Boolean).join(" ") || null;
   }
 
   private fallbacks(): PresetRef[] {
@@ -673,7 +855,6 @@ export class PlayerSession {
       );
       if (!answer) return null;
       this.picked = { trackId, answer };
-      useVizPlayer.setState({ why: answer.reason || null });
       this.applyDevice();
       this.applyPalette();
       return answer;
@@ -699,18 +880,25 @@ export class PlayerSession {
     const first = rotation.advance()!;
     this.rotationSince = performance.now();
     useVizPlayer.setState({ why: `Presets take turns from the collection ${resolved.name}.` });
-    return this.show(first.ref, { cause: cause === "person" ? "person" : cause === "flow" ? "flow" : "rotation", transition: transitionOf(resolved.transition) });
+    this.counted = { ...this.counted, beats: 0, quietBegan: false };
+    return this.show(first.ref, { cause: cause === "person" ? "person" : cause === "flow" ? "flow" : "rotation", transition: transitionOf(resolved.transition), at: cause === "rotation" ? this.onBeat() : undefined });
   }
 
   /** The collection's next one when it's time (every second, and at a new song). */
   private turn(trackChanged: boolean): void {
     const rotation = this.rotation;
     if (!rotation || this.held || !this.shown) return;
+    // While the song's timeline names a preset, the collection waits.
+    if (this.timelineRef() !== null) {
+      if (trackChanged) void this.showTimeline();
+      return;
+    }
     const elapsed = (performance.now() - this.rotationSince) / 1000;
-    if (!rotation.due({ trackChanged, elapsed, beats: null, quietBegan: null })) return;
+    if (!rotation.due({ trackChanged, elapsed, ...this.rhythmFacts() })) return;
     const item = rotation.advance();
     this.rotationSince = performance.now();
-    if (item && item.ref !== this.shown.ref) void this.show(item.ref, { cause: "rotation", transition: transitionOf(rotation.collection.transition) });
+    this.counted = { ...this.counted, beats: 0, quietBegan: false };
+    if (item && item.ref !== this.shown.ref) void this.show(item.ref, { cause: "rotation", transition: transitionOf(rotation.collection.transition), at: this.onBeat() });
   }
 
   private allowed() {
@@ -743,7 +931,7 @@ export class PlayerSession {
     }
     const previous = this.shown;
     const strikes = this.watchdog.strikes(ref);
-    const result = await stage.show(this.dressed(loaded), { ref, deliberate: options.deliberate ?? options.cause === "person", transition: options.transition });
+    const result = await stage.show(this.dressed(loaded), { ref, deliberate: options.deliberate ?? options.cause === "person", transition: options.transition, at: options.at });
     if (result.superseded || mine !== this.showing) return "done";
     if (!result.shown) {
       this.report({ event: "error", preset_ref: ref, code: (result.error?.code ?? "failed").replace(/[^a-z0-9_]/g, "_").slice(0, 40) });
@@ -759,7 +947,7 @@ export class PlayerSession {
       notice: null,
       consent: null,
       wantsLyrics: this.wantsLyrics(),
-      ...(options.cause === "person" ? { why: "You chose it." } : options.cause === "flow" ? { why: "A workflow chose it." } : {}),
+      ...(options.cause === "person" ? { why: "You chose it." } : options.cause === "flow" ? { why: "A workflow chose it." } : options.cause === "timeline" ? { why: this.timelineWhy() } : {}),
     });
     quiet(() => livePreset(ref, liveControls(loaded.controls)), undefined);
     this.applyPalette();
@@ -869,6 +1057,9 @@ export class PlayerSession {
     this.liveSince = performance.now();
     this.applyTrack();
     this.applyLyrics();
+    // The song's timeline (known ahead from the queue, or asked for now); its preset is decided below with the rest.
+    this.applyTimeline(false);
+    void this.prepareTimelines();
     if (trackId) void this.loadColors(trackId);
     if (!first || this.shown) {
       if (this.rotation && !holds(this.held, trackId)) {
@@ -892,12 +1083,12 @@ export class PlayerSession {
     const url = track?.artwork_url ?? null;
     if (!url) {
       this.artwork = null;
-      stage.setMedia({ ...media, artwork: null });
+      this.give({ ...media, artwork: null });
       this.applyPalette();
       return;
     }
     if (this.artwork?.url === url) {
-      stage.setMedia(media);
+      this.give(media);
       return;
     }
     // The old cover stays until the new one is decoded; then track, cover and colors change in one turn.
@@ -914,7 +1105,7 @@ export class PlayerSession {
       .then((decoded) => {
         if (this.inputs.track?.artwork_url !== wanted || !this.stage) return;
         this.artwork = { url: wanted, image: decoded };
-        this.stage.setMedia({ ...media, artwork: decoded });
+        this.give({ ...media, artwork: decoded });
         this.applyPalette();
       });
   }
@@ -922,7 +1113,268 @@ export class PlayerSession {
   private applyLyrics(): void {
     const { lyrics, track, lyricsPrefs } = this.inputs;
     const ours = lyrics && track && lyrics.track_id === track.id ? lyrics : null;
-    this.stage?.setMedia({ lyrics: quiet(() => stageLyrics(ours, lyricsPrefs), null) });
+    if (this.stage) this.give({ lyrics: quiet(() => stageLyrics(ours, lyricsPrefs), null) });
+  }
+
+  // Timelines ----------------------------------------------------------------------------------------------------------
+
+  /** Asks which timelines the songs from this one on have; the documents of the first ones come before they play. */
+  private prepareTimelines(): Promise<void> {
+    const trackId = this.trackId;
+    if (!trackId || !this.stage || !vizBuilt("timelines")) return (this.timelineReady = Promise.resolve());
+    const ids = [trackId, ...this.inputs.upcoming.filter((id) => id !== trackId)];
+    this.timelineReady = this.timelines.prepare(ids).catch(() => undefined);
+    return this.timelineReady;
+  }
+
+  /** A timeline changed elsewhere, or anything may have (a reconnect): asked for again; what plays stays meanwhile. */
+  private async refreshTimelines(id: string | null): Promise<void> {
+    if (!vizBuilt("timelines")) return;
+    this.timelinesRefreshing = true;
+    try {
+      this.timelines.invalidate(id);
+      if (this.stage) await this.prepareTimelines();
+    } finally {
+      this.timelinesRefreshing = false;
+      this.applyTimeline(true);
+    }
+  }
+
+  /**
+   * The timeline of the song on the stage: the engine evaluates it by position (numbers, colors, the preset, the
+   * transition). Its preset comes before rules, collections and the default, never before the person's choice.
+   * `react`: also show its preset now (not when the song changed: `decide` does it then, with the rest).
+   */
+  private applyTimeline(react: boolean): void {
+    if (this.timelinesRefreshing) return;
+    quiet(() => {
+      const stage = this.stage;
+      const pick = stage && vizBuilt("timelines") ? this.timelines.forTrack(this.trackId) : null;
+      this.publishTimeline(pick);
+      const before = this.timeline;
+      if (before?.id === pick?.id && before?.version === pick?.version && before?.chosen === pick?.chosen) return;
+      this.timeline = pick;
+      this.timelineShowing = null;
+      this.timelineTransition = undefined;
+      const colors = this.timelinePalette !== null;
+      this.timelinePalette = null;
+      stage?.setTimeline(pick?.document ?? null);
+      if (colors) this.applyPalette();
+      if (!react || !stage || !this.shown) return;
+      if (this.timelineRef() !== null) void this.showTimeline();
+      else if (this.shownCause === "timeline") void this.decide(false);
+    }, undefined);
+  }
+
+  /** The engine's timeline said: now this preset, these colors, this transition. Never throws into a frame. */
+  private timelineChoice(target: ChoiceTarget, value: string): void {
+    quiet(() => {
+      if (!this.timeline) return;
+      if (target === "palette") {
+        if (value === this.timelinePalette) return;
+        this.timelinePalette = value;
+        this.applyPalette();
+      } else if (target === "transition") {
+        this.timelineTransition = { type: value, duration: TIMELINE_TRANSITION_S } as TransitionSpec;
+      } else if (target === "preset") {
+        // After the other choices of the same moment (a transition at the same time), outside the frame.
+        void Promise.resolve().then(() => this.showTimeline(value));
+      }
+    }, undefined);
+  }
+
+  /** The preset the song's timeline names at this position, or null (no timeline, or before its first preset). */
+  private timelineRef(): PresetRef | null {
+    const doc = this.timeline?.document;
+    return doc ? quiet(() => timelinePresetAt(doc, this.position()), null) : null;
+  }
+
+  private position(): number {
+    return quiet(() => this.hub?.position ?? 0, 0);
+  }
+
+  /**
+   * Shows the timeline's preset (the one the engine named just now, or the one at this position) unless the person's
+   * choice holds for the song. True when it is on screen or on its way.
+   */
+  private async showTimeline(named?: PresetRef): Promise<boolean> {
+    const pick = this.timeline;
+    const ref = named ?? this.timelineRef();
+    if (!pick || !ref || !this.stage) return false;
+    const person = holds(this.held, this.trackId) && this.yielded !== this.trackId ? this.held!.ref : null;
+    const { cause } = choosePreset({ person, timeline: { ref, name: pick.name, position: this.position() }, fallback: ref });
+    if (cause !== "timeline") return false;
+    if (ref === this.timelineShowing) return true;
+    const shown = useVizPlayer.getState().shown;
+    if (ref === this.shown?.ref) {
+      // Already on screen (a rule chose the same one): only who chose it changes.
+      if (this.shownCause !== "timeline") {
+        this.shownCause = "timeline";
+        useVizPlayer.setState({ why: this.timelineWhy(), ...(shown ? { shown: { ...shown, cause: "timeline" } } : {}) });
+      }
+      return true;
+    }
+    this.timelineShowing = ref;
+    try {
+      return (await this.show(ref, { cause: "timeline", transition: this.timelineTransition, at: this.onBeat() })) === "done";
+    } finally {
+      if (this.timelineShowing === ref) this.timelineShowing = null;
+    }
+  }
+
+  /** "Why this preset?" for the timeline's. */
+  private timelineWhy(): string | null {
+    const pick = this.timeline;
+    return this.withMode(pick ? quiet(() => whyTimeline(pick, presetKeyTime(pick.document, this.position())), null) : null);
+  }
+
+  private publishTimeline(pick: TimelinePick | null): void {
+    const trackId = this.trackId;
+    const info: VizTimelineInfo | null =
+      trackId && this.stage && vizBuilt("timelines")
+        ? {
+            trackId,
+            playing: pick ? { id: pick.id, name: pick.name, mine: pick.mine, sharedBy: pick.sharedBy, chosen: pick.chosen } : null,
+            offered: this.timelines.offered(trackId).map((t) => ({ id: t.id, name: t.name, mine: t.mine, sharedBy: t.shared_by })),
+          }
+        : null;
+    if (JSON.stringify(useVizPlayer.getState().timeline) !== JSON.stringify(info)) useVizPlayer.setState({ timeline: info });
+  }
+
+  // A rule's mode -------------------------------------------------------------------------------------------------------
+
+  /**
+   * What a rule's mode asks for this song, once per song and only while the picture is open in the player: "ambient"
+   * moves it there (and back with a later song the rule doesn't fit, if nobody moved it meanwhile); "video" lets the
+   * song's music video take the picture's place, only where the video can take over while the song plays on (the
+   * player's video handoff), so nothing stops or starts again. The picture comes back when the video is done.
+   */
+  private applyMode(): void {
+    quiet(() => {
+      const trackId = this.trackId;
+      const answer = this.picked?.trackId === trackId ? this.picked.answer : null;
+      if (!trackId || !answer || this.mode === null || this.modeFor === trackId) return;
+      const rule = answer.rule?.name ? `The rule “${answer.rule.name}”` : "A rule";
+      if (answer.mode === "ambient") {
+        this.modeFor = trackId;
+        if (this.mode !== "ambient") {
+          this.ruleMoved = { from: this.mode };
+          openViz("ambient");
+        }
+        this.modeSaid = { trackId, text: `${rule} shows it in ambient mode.` };
+      } else if (answer.mode === "video") {
+        const { video, remote } = this.inputs;
+        // Not known yet (the video is still being looked for): asked again when it is.
+        if (remote || !video || video.trackId !== trackId) return;
+        this.modeFor = trackId;
+        if (!video.handoff || useVideoStore.getState().active || !usePlayerStore.getState().isPlaying) return;
+        this.gaveWay = { place: this.mode, trackId };
+        this.modeSaid = { trackId, text: `${rule} shows the song’s music video instead.` };
+        openVideo(trackId, video.link);
+        // The video shows where the picture was (the full-screen player and the picture's layers would lie over it).
+        leaveVizForPage();
+      } else {
+        this.modeFor = trackId;
+        // The rule that moved the picture into ambient doesn't fit this song: back where it was.
+        const moved = this.ruleMoved;
+        this.ruleMoved = null;
+        if (moved && this.mode === "ambient") openViz(moved.from);
+      }
+    }, undefined);
+  }
+
+  /** The music video a rule opened is done: the picture comes back where it was, unless somebody opened it elsewhere. */
+  private videoClosed(): void {
+    const gave = this.gaveWay;
+    this.gaveWay = null;
+    if (gave && useVizPlayer.getState().mode === null) quiet(() => openViz(gave.place), undefined);
+  }
+
+  // Rhythm ----------------------------------------------------------------------------------------------------------
+
+  /** Collections that switch on beats or quiet parts, and timelines, need the song's beats: the stored analysis has them. */
+  private lookForRhythm(): void {
+    const trackId = this.trackId;
+    if (!trackId || !this.inputs.capabilities?.stored_analysis || this.analysisAsked.has(trackId) || this.rhythm?.trackId === trackId) return;
+    const on = this.rotation && !this.held ? this.rotation.collection.switch.on : null;
+    if (on !== "beat" && on !== "quiet" && !this.timeline) return;
+    // Without a connection, asked again after a while rather than every second.
+    const now = performance.now();
+    if (this.rhythmAsked?.trackId === trackId && now - this.rhythmAsked.at < RHYTHM_RETRY_MS) return;
+    this.rhythmAsked = { trackId, at: now };
+    this.analysisAsked.add(trackId);
+    void this.fetchAnalysis(trackId);
+  }
+
+  private keepRhythm(trackId: string, analysis: StoredAnalysis | null): void {
+    if (!analysis) return;
+    this.rhythm = {
+      trackId,
+      beats: analysis.beats,
+      quiet: analysis.sections.filter((s) => s.kind === "quiet").map((s) => s.start),
+      sections: analysis.sections.length,
+    };
+  }
+
+  /** Counts the beats and quiet parts the song passed since the last second (a seek or another song starts afresh). */
+  private countRhythm(): void {
+    const position = this.position();
+    const c = this.counted;
+    const trackId = this.trackId;
+    if (c.trackId !== trackId || c.at === null || position < c.at - 0.25 || position - c.at > 5) {
+      this.counted = { ...c, trackId, at: position };
+      return;
+    }
+    const r = this.rhythm?.trackId === trackId ? this.rhythm : null;
+    if (r) {
+      c.beats += r.beats.filter((t) => t > c.at! && t <= position).length;
+      if (r.quiet.some((t) => t > c.at! && t <= position)) c.quietBegan = true;
+    }
+    c.at = position;
+  }
+
+  /** What the collection's switch counts: null where the song's analysis doesn't know (then it switches with the song). */
+  private rhythmFacts(): { beats: number | null; quietBegan: boolean | null } {
+    const r = this.rhythm?.trackId === this.trackId ? this.rhythm : null;
+    return { beats: r?.beats.length ? this.counted.beats : null, quietBegan: r?.sections ? this.counted.quietBegan : null };
+  }
+
+  /** Changes a collection or timeline makes land on a beat where the song's beats are known. */
+  private onBeat(): "beat" | undefined {
+    return this.rhythm?.trackId === this.trackId && this.rhythm.beats.length ? "beat" : undefined;
+  }
+
+  // Colors of the song and of what plays ------------------------------------------------------------------------------
+
+  private async loadGenres(trackId: string): Promise<void> {
+    this.genres = { trackId, names: null };
+    try {
+      const track = await tracksApi.get(trackId);
+      if (this.genres?.trackId !== trackId) return;
+      this.genres = { trackId, names: (track.genres ?? []).map((g) => g.name) };
+      this.applyPalette();
+    } catch {
+      // Then the preset's own colors.
+    }
+  }
+
+  /** The playlist's, album's, collection's or Blend's cover colors, for "From the playlist or collection that plays". */
+  private contextOf(): { kind: PaletteContext; id: string } | null {
+    const context = this.inputs.context;
+    return context?.id && PALETTE_CONTEXTS.includes(context.type) && !this.inputs.remote ? { kind: context.type as PaletteContext, id: context.id } : null;
+  }
+
+  private async loadContextColors(kind: PaletteContext, id: string): Promise<void> {
+    const key = `${kind}:${id}`;
+    this.contextColors = { key, colors: null };
+    try {
+      const { items } = await playerApi.contextPalette(kind, id);
+      if (this.contextColors?.key !== key) return;
+      this.contextColors = { key, colors: items[0] ?? null };
+      this.applyPalette();
+    } catch {
+      // Then the song's cover.
+    }
   }
 
   private async loadColors(trackId: string): Promise<void> {
@@ -949,15 +1401,25 @@ export class PlayerSession {
       const wanted = steering && !base?.locked ? { ...(base ?? { colors: [], locked: false, look: "normal" as const }), ...steering, colors: steering.colors ?? [] } : base;
       const rule = !base?.locked && pick?.palette ? (pick.palette.source as VizSettings["palette"]["source"]) : null;
       const colors = this.colors?.trackId === this.trackId ? this.colors.colors : null;
+      const spec: PaletteSpec | null = doc ? personPalette(wanted, doc.scene.palette, { rule }) : null;
+      // The song's timeline names colors: over a rule's, never over colors the person locked or a workflow's.
+      const timeline = doc && this.timelinePalette && !base?.locked && !steering ? paletteFromKey(this.timelinePalette, spec ?? doc.scene.palette) : null;
+      const custom = timeline ?? (rule === "custom" && pick?.palette?.colors.length ? { ...spec!, source: "custom" as const, colors: pick.palette.colors } : spec);
+      // "By the song's genre" and "From the playlist or collection that plays" need more than the song: asked for once.
+      const source = (custom ?? doc?.scene.palette)?.source;
+      if (source === "genre" && track && this.genres?.trackId !== track.id) void this.loadGenres(track.id);
+      const context = this.contextOf();
+      const contextKey = context ? `${context.kind}:${context.id}` : null;
+      if (source === "playlist" && context && this.contextColors?.key !== contextKey) void this.loadContextColors(context.kind, context.id);
       const inputs = paletteInputs({
-        track: track ? { id: track.id } : null,
+        track: track ? { id: track.id, genres: this.genres?.trackId === track.id ? this.genres.names : null } : null,
         colors,
         pixels: colors || !this.artwork?.image ? null : coverColors(this.artwork.image),
+        playlist: contextKey && this.contextColors?.key === contextKey ? this.contextColors.colors : null,
         theme: quiet(() => themeColors(), null),
       });
-      const spec: PaletteSpec | null = doc ? personPalette(wanted, doc.scene.palette, { rule }) : null;
-      const custom = rule === "custom" && pick?.palette?.colors.length ? { ...spec!, source: "custom" as const, colors: pick.palette.colors } : spec;
       stage.setPalette(custom, inputs);
+      this.given = { ...this.given, palette: custom, inputs };
       const shown = doc ? resolvePalette(custom ?? doc.scene.palette, inputs) : null;
       if (shown) livePalette(shown.colors, (custom ?? doc!.scene.palette).source);
     }, undefined);
@@ -968,7 +1430,7 @@ export class PlayerSession {
     if (this.fontsFor === key && this.fontsFor !== "") return;
     this.fontsFor = key;
     const fonts = await stageFonts().catch(() => null);
-    if (fonts && this.fontsFor === key) this.stage?.setMedia({ fonts });
+    if (fonts && this.fontsFor === key && this.stage) this.give({ fonts });
   }
 
   /** The device's profile, backend and offset, the person's safety, what a rule or a workflow changed, ambient's calm. */
@@ -993,6 +1455,7 @@ export class PlayerSession {
         speed: Math.max(0.1, Math.min(2, (look?.speed ?? own.speed) * (ambient ? 0.5 : 1))),
       };
       stage.setSafety(safety);
+      this.given = { ...this.given, safety };
       const chosen: ProfileId = this.steering.quality ?? (device.profile === "off" ? "battery" : device.profile);
       // Ambient runs for hours: never above Low.
       const profile: ProfileId = ambient && !["battery", "minimal", "low", "custom"].includes(chosen) ? "low" : chosen;
@@ -1036,7 +1499,9 @@ export class PlayerSession {
         return;
       }
       if (isAnalysis(answer)) {
-        this.stored.setAnalysis(trackId, parseStored(answer));
+        const parsed = parseStored(answer);
+        this.stored.setAnalysis(trackId, parsed);
+        this.keepRhythm(trackId, parsed);
         this.publishBasis();
         return;
       }
@@ -1218,8 +1683,15 @@ function liveControls(controls: Record<string, ParamValue>): Record<string, numb
   return out;
 }
 
-function transitionOf(t: { type: string; duration: number } | null | undefined): TransitionSpec | undefined {
-  return t ? ({ type: t.type, duration: t.duration } as TransitionSpec) : undefined;
+/**
+ * A transition as the server gives it: by name (a rule's or the theme's: the catalog's length, a cut none), or with its
+ * length (a collection's). Nothing usable: undefined, so the preset's own transition stays.
+ */
+export function transitionOf(t: string | { type?: unknown; duration?: unknown } | null | undefined): TransitionSpec | undefined {
+  const type = typeof t === "string" ? t : t && typeof t === "object" && typeof t.type === "string" ? t.type : null;
+  if (!type) return undefined;
+  const given = t && typeof t === "object" && typeof t.duration === "number" && Number.isFinite(t.duration) && t.duration >= 0 ? t.duration : null;
+  return { type, duration: given ?? (type === "cut" ? 0 : DEFAULT_TRANSITION.duration) } as TransitionSpec;
 }
 
 function wishesChanged(a: VizSettings, b: VizSettings): boolean {

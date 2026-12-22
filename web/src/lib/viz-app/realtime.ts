@@ -11,6 +11,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { RealtimeEvent } from "@/lib/realtime/client";
 import { vizKeys } from "./keys";
 import { heardLive } from "./live/doorbell";
+import { heardVizEvent } from "./player";
 
 type Key = readonly unknown[];
 
@@ -74,11 +75,13 @@ export function visualizerEventHandler(queryClient: QueryClient, delayMs = 500):
     handle(event) {
       if (!event.type.startsWith("visualizer.")) return;
       heardLive(event); // somebody may want this device's picture
+      heardVizEvent(event); // the player's picture: timelines that changed
       for (const key of staleKeys(event)) pending.set(JSON.stringify(key), key);
       if (pending.size && timer === null) timer = setTimeout(flush, delayMs);
     },
     resync() {
       void queryClient.invalidateQueries({ queryKey: vizKeys.all });
+      heardVizEvent(null);
     },
     stop() {
       if (timer !== null) clearTimeout(timer);

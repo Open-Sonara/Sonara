@@ -3,7 +3,7 @@ import { useUiStore } from "@/stores/ui-store";
 import { chipText } from "./chip";
 import { fallbackRefs, holds, refusal, Rotation, SONARA_DEFAULT } from "./choice";
 import { cachedDevice, DEVICE_DEFAULTS, keepDevice, proposeProfile, wakeLockSupport } from "./device";
-import { closeViz, openViz, resetVizStatus, toggleViz, useVizPlayer, type VizBasis } from "./player";
+import { closeViz, heardVizEvent, leaveVizForPage, onVizEvent, openViz, resetVizStatus, toggleViz, useVizPlayer, type VizBasis, type VizEvent } from "./player";
 import type { ResolvedCollection, ResolvedItem } from "./player-api";
 
 const basis = (over: Partial<VizBasis> = {}): VizBasis => ({
@@ -195,5 +195,28 @@ describe("opening and closing", () => {
     expect(useVizPlayer.getState()).toMatchObject({ mode: "ambient", from: null });
     toggleViz("ambient");
     expect(useVizPlayer.getState().mode).toBeNull();
+  });
+
+  it("makes way for a page that a link in the picture opens", () => {
+    useUiStore.getState().setFullScreenPlayerOpen(true);
+    openViz("view");
+    openViz("immersive");
+    leaveVizForPage();
+    expect(useVizPlayer.getState().mode).toBeNull();
+    expect(useUiStore.getState().fullScreenPlayerOpen).toBe(false);
+  });
+
+  it("passes the visualizer's realtime events on to the session, one listener's trouble not the next one's", () => {
+    const heard: VizEvent[] = [];
+    const stopBroken = onVizEvent(() => {
+      throw new Error("broken");
+    });
+    const stop = onVizEvent((event) => heard.push(event));
+    heardVizEvent({ type: "visualizer.settings.updated", payload: { what: "timelines" } });
+    heardVizEvent(null);
+    stop();
+    stopBroken();
+    heardVizEvent(null);
+    expect(heard).toEqual([{ type: "visualizer.settings.updated", payload: { what: "timelines" } }, null]);
   });
 });
