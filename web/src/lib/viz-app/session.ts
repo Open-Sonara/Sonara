@@ -20,7 +20,7 @@ import type { AnalysisHub } from "@/lib/visualizer/analysis/hub";
 import { createStoredSource, type StoredSource } from "@/lib/visualizer/analysis/sources/stored";
 import { BUILTIN, loadBuiltin } from "@/lib/visualizer/presets/index";
 import type { ProfileId, QualitySettings } from "@/lib/visualizer/render/quality";
-import { cleanSafety, type SafetySettings } from "@/lib/visualizer/render/safety";
+import { cleanSafety, type SafetySettings } from "@/lib/visualizer/render/safety-settings";
 import { createStage, NO_MEDIA, type Stage, type StageStatus } from "@/lib/visualizer/render/stage";
 import type { Insets, StageMedia } from "@/lib/visualizer/render/types";
 import { Watchdog } from "@/lib/visualizer/render/watchdog";

@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AnalysisFrame } from "@/lib/visualizer/analysis/frame";
 import type { AnalysisHub, HubStatus } from "@/lib/visualizer/analysis/hub";
 import type { AnalysisNeeds, Clock } from "@/lib/visualizer/analysis/sources/types";
-import type { SafetySettings } from "@/lib/visualizer/render/safety";
+import type { SafetySettings } from "@/lib/visualizer/render/safety-settings";
 import type { Stage, StageStats, StageStatus } from "@/lib/visualizer/render/stage";
 import type { StageMedia } from "@/lib/visualizer/render/types";
 import type { PresetDocument } from "@/lib/visualizer/scene/types";

@@ -3,7 +3,7 @@
  *
  * Import this with `import("@/lib/visualizer")`, never at the top of a file that loads with the app: nothing of it is
  * there until somebody opens a visualizer. For settings and forms the small files are enough (`render/quality`,
- * `render/safety`, `scene/types`, `scene/catalog`).
+ * `render/safety-settings`, `scene/types`, `scene/catalog`).
  */
 export { AnalysisHub, MAX_OFFSET_MS, type HubOptions, type HubStatus, type Subscription } from "./analysis/hub";
 export type { AnalysisFrame, Basis } from "./analysis/frame";
