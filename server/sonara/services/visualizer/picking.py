@@ -4,10 +4,13 @@ playing. What the person chose by hand is the player's business (``keep_choice``
 The first of these that can be shown here:
 
 1. their first rule that fits (``rules``), unless they switched rules off;
-2. their collection that belongs to this device, this kind of device or this theme;
-3. the collection they rotate through;
-4. the preset of this device, else the one they start with, else the theme's;
-5. what they used last, else what Sonara starts with.
+2. the look a Blend shares when the song is played from it (``blend_theme``), unless they turned that off;
+3. their collection that belongs to this device, this kind of device or this theme;
+4. the collection they rotate through;
+5. the preset of this device, else the one they start with, else the theme's;
+6. what they used last, else what Sonara starts with.
+
+Colors come from the first of these that says where they come from, else from the theme.
 
 A choice nobody made by hand never shows a preset with strong flashing unless the person allowed that on this device, nor one
 of a category they switched off. What is passed over for that, or because it's gone, is named in ``skipped``.
@@ -45,7 +48,16 @@ from sonara.models import (
 )
 from sonara.services import statistics
 from sonara.services.metadata import eras
-from sonara.services.visualizer import catalog, collections, devices, preferences, presets, rules, theming
+from sonara.services.visualizer import (
+    blend_theme,
+    catalog,
+    collections,
+    devices,
+    preferences,
+    presets,
+    rules,
+    theming,
+)
 
 __all__ = ["Moment", "Pick", "Skip", "Tried", "gather", "pick", "try_out"]
 
@@ -84,8 +96,9 @@ class Skip:
 
 @dataclass(slots=True)
 class Pick:
-    """``by``: ``rule``, ``placed``, ``rotation``, ``device``, ``start``, ``theme``, ``last`` or ``default``: where the preset
-    or collection comes from. ``rule`` is set whenever one fits, also when it only changes colors or strength."""
+    """``by``: ``rule``, ``blend``, ``placed``, ``rotation``, ``device``, ``start``, ``theme``, ``last`` or ``default``: where
+    the preset or collection comes from. ``rule`` is set whenever one fits, also when it only changes colors or strength.
+    ``palette_from``: ``rule``, ``blend`` or ``theme``."""
 
     by: str = "default"
     reason: str = ""
@@ -289,6 +302,8 @@ def pick(db: Session, user: User, moment: Moment) -> Pick:
     chooser, mine, chosen = _Chooser(db, user, here.device_id), preferences.get(db, user), Pick()
     if mine.rules_enabled:
         _by_rule(db, user, here, chooser, chosen)
+    if chosen.preset is None and chosen.collection is None:
+        _by_blend(db, user, here, chooser, chosen)
     look = theming.of(db, user, here.theme)
     if chosen.preset is None and chosen.collection is None:
         _by_setting(db, user, here, chooser, chosen, look)
@@ -337,6 +352,31 @@ def _by_rule(db: Session, user: User, here: Moment, chooser: _Chooser, chosen: P
                 "rule",
             )
         return
+
+
+def _by_blend(db: Session, user: User, here: Moment, chooser: _Chooser, chosen: Pick) -> None:
+    """What the Blend the song is played from shares. A rule that fit and only said colors or strength keeps its colors and
+    its reason."""
+    using = blend_theme.for_moment(db, user, here.context)
+    if using is None:
+        return
+    action, blend = using.action, using.blend
+    preset, collection, skip = chooser.of(action)
+    if skip is not None:
+        chosen.skipped.append(Skip("blend", skip.reason, skip.name, skip.ref))
+    who = using.set_by
+    if who is None:
+        chose = ""
+    elif who["you"]:
+        chose = ", chosen by you"
+    else:  # somebody who isn't named has no id here: "a participant", "a former participant"
+        chose = f", chosen by {who['name'] if who['member_id'] else who['name'].lower()}"
+    if preset is not None or collection is not None:
+        chosen.by, chosen.preset, chosen.collection = "blend", preset, collection
+        chosen.reason = chosen.reason or f"The Blend '{blend.name}' shares it{chose}"
+    if action.palette is not None and chosen.palette is None:
+        chosen.palette = {"source": action.palette, "colors": list(action.colors)}
+        chosen.palette_from = "blend"
 
 
 def _by_setting(

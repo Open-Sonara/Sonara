@@ -43,12 +43,13 @@ export interface PickedPreset {
 export interface PickAnswer {
   preset: PickedPreset | null;
   collection: { id: UUID; name: string; version: number } | null;
-  by: "rule" | "placed" | "rotation" | "device" | "start" | "theme" | "last" | "default" | string;
+  /** `blend`: the look the Blend it's played from shares. */
+  by: "rule" | "blend" | "placed" | "rotation" | "device" | "start" | "theme" | "last" | "default" | string;
   reason: string;
   rule: { id: UUID; name: string } | null;
   /** Instead of the person's settings while this plays; null: theirs. Never stronger than they allow. */
   palette: { source: string; colors: string[] } | null;
-  palette_from: "rule" | "theme" | null;
+  palette_from: "rule" | "blend" | "theme" | null;
   intensity: number | null;
   brightness: number | null;
   mode: "video" | "ambient" | null;

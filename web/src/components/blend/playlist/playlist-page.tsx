@@ -8,7 +8,7 @@
  * `curate` add, remove and reorder the added tracks (drag, Alt with the arrow keys, or the row's menu).
  */
 import { useQuery } from "@tanstack/react-query";
-import { GripVertical, ListMusic, Plus, Share2 } from "lucide-react";
+import { GripVertical, ListMusic, Plus, Share2, Sparkles } from "lucide-react";
 import { useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useBlend } from "@/components/blend/blend-shell";
 import { BlendItemActions, type SavedPlaylist } from "@/components/blend/shared/item-actions";
@@ -114,6 +114,11 @@ function Playlist({ blend, playlist }: { blend: BlendDetail; playlist: BlendPlay
           }
           className="max-w-3xl"
         />
+        {viz.offered && (
+          <Button variant="outline" className="w-fit gap-2" onClick={viz.open} data-testid="viz-for">
+            <Sparkles className="size-4" aria-hidden /> {viz.label}…
+          </Button>
+        )}
         {viz.dialog}
         <PlaylistRefresh blend={blend} />
       </div>

@@ -2,15 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { VizNeighbor } from "@/lib/viz-app/neighbors";
+import type { BlendShared, VizNeighbor } from "@/lib/viz-app/neighbors";
 import { VisualizerForButton } from "./visualizer-for";
 
 let features: { visualizer?: boolean } | null = { visualizer: true };
 const { neighbors, center, toasts } = vi.hoisted(() => ({
-  neighbors: { get: vi.fn(), put: vi.fn(), clear: vi.fn() },
+  neighbors: { get: vi.fn(), put: vi.fn(), clear: vi.fn(), share: vi.fn(), unshare: vi.fn(), sharedOff: vi.fn() },
   center: { allPresets: vi.fn(), collections: vi.fn() },
   toasts: { success: vi.fn(), error: vi.fn() },
 }));
@@ -36,6 +36,13 @@ function wrap(node: ReactNode) {
   client.setQueryData(queryKeys.me, { user: { id: "me" }, features });
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
+
+beforeAll(() => {
+  // Radix Select uses pointer capture and scrolling, which jsdom lacks.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => undefined;
+  Element.prototype.scrollIntoView ??= () => undefined;
+});
 
 beforeEach(() => {
   features = { visualizer: true };
@@ -95,5 +102,57 @@ describe("Visualizer for this …", () => {
     await userEvent.click(screen.getByRole("button", { name: "Use these colors" }));
     await userEvent.click(screen.getByTestId("viz-for-save"));
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringMatching(/Time Machine is off/)));
+  });
+});
+
+describe("The look a Blend shares", () => {
+  const nothing: BlendShared = { action: null, then: null, preset: null, preset_preview_url: null, collection: null, problem: null, set_by: null, updated_at: null, off: false, can_change: false };
+  const sharing: BlendShared = { ...nothing, action: { preset: "builtin:spectrum" }, then: "Spectrum", preset: "Spectrum", set_by: { name: "Ana", you: false }, updated_at: "2026-12-21T10:00:00Z" };
+  const blend = (shared: BlendShared) => neighbor({ kind: "blend", name: "Kitchen", colors: null, shared });
+
+  it("shows a member what it is and who chose it, and turns it off for them alone", async () => {
+    neighbors.get.mockResolvedValue(blend(sharing));
+    neighbors.sharedOff.mockResolvedValue(blend({ ...sharing, off: true }));
+    wrap(<VisualizerForButton kind="blend" id={ID} name="Kitchen" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    const section = screen.getByRole("region", { name: "Shared with everybody in Kitchen" });
+    expect(section).toHaveTextContent("Spectrum");
+    expect(section).toHaveTextContent("Chosen by Ana");
+    expect(screen.queryByTestId("viz-blend-share")).toBeNull(); // only who may change the Blend's settings
+    expect(screen.getByRole("form", { name: "Just for you" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Show the Blend’s look to me" }));
+    await waitFor(() => expect(neighbors.sharedOff).toHaveBeenCalledWith(ID, true));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Show the Blend’s look to me" })).not.toBeChecked());
+  });
+
+  it("lets who may change the Blend's settings share colors, without strength or the music video", async () => {
+    neighbors.get.mockResolvedValue(blend({ ...nothing, can_change: true }));
+    neighbors.share.mockResolvedValue(blend({ ...nothing, can_change: true, action: { palette: "artwork" }, then: "colors of the cover", set_by: { name: "You", you: true } }));
+    center.collections.mockResolvedValue({ items: [{ id: "c1", name: "Mine only", visibility: "private" }, { id: "c2", name: "Ours", visibility: "server" }], next_cursor: null });
+    wrap(<VisualizerForButton kind="blend" id={ID} name="Kitchen" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    await userEvent.click(screen.getByTestId("viz-blend-share"));
+    const form = screen.getByRole("form", { name: "What the Blend shares" });
+    expect(form).not.toHaveTextContent("Music video");
+    expect(form).not.toHaveTextContent("Change the strength");
+    await userEvent.click(screen.getByTestId("viz-blend-share-save"));
+    expect(await screen.findByText("Choose a preset, a collection or colors.")).toBeInTheDocument();
+    expect(neighbors.share).not.toHaveBeenCalled();
+    const [colors] = screen.getAllByRole("combobox").filter((c) => form.contains(c));
+    await userEvent.click(colors);
+    await userEvent.click(screen.getByRole("option", { name: "Colors of the cover" }));
+    await userEvent.click(screen.getByTestId("viz-blend-share-save"));
+    await waitFor(() => expect(neighbors.share).toHaveBeenCalledWith(ID, { palette: "artwork" }));
+    expect(await screen.findByText("Chosen by you")).toBeInTheDocument();
+  });
+
+  it("says why a preset can't be shared, in the server's words", async () => {
+    neighbors.get.mockResolvedValue(blend({ ...sharing, can_change: true, set_by: { name: "You", you: true } }));
+    neighbors.share.mockRejectedValue(new ApiError({ status: 422, code: "validation_error", message: "Check the fields.", details: { fields: { "action.preset": ["is only yours: share it with the server first, so everybody in the Blend can see it"] } } }));
+    wrap(<VisualizerForButton kind="blend" id={ID} name="Kitchen" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    await userEvent.click(screen.getByTestId("viz-blend-share"));
+    await userEvent.click(screen.getByTestId("viz-blend-share-save"));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("The preset is only yours: share it with the server first, so everybody in the Blend can see it."));
   });
 });

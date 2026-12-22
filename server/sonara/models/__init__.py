@@ -318,6 +318,8 @@ from sonara.models.videos import (
     VideoPreferences,
 )
 from sonara.models.visualizer import (
+    VisualizerBlendTheme,
+    VisualizerBlendThemeOff,
     VisualizerCollection,
     VisualizerDeviceSettings,
     VisualizerImage,
@@ -651,6 +653,8 @@ __all__ = [
     "VideoPlay",
     "VideoPreferences",
     "VirtualTrack",
+    "VisualizerBlendTheme",
+    "VisualizerBlendThemeOff",
     "VisualizerCollection",
     "VisualizerDeviceSettings",
     "VisualizerImage",

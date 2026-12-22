@@ -253,6 +253,42 @@ class VisualizerImage(UUIDPrimaryKey, CreatedAt, Base):
     )
 
 
+# --- what a Blend shares ----------------------------------------------------------------------------------------------
+
+
+class VisualizerBlendTheme(Base):
+    """The look a Blend shares (migration 0120): what its members see while they play from it and none of their own rules
+    fits. ``action`` is a rule's action with only ``preset``, ``collection``, ``palette`` and ``colors``, of what everybody
+    here can see. ``set_by_member_id``: who chose it, as a member, so the Blend's own rules of naming say who that is."""
+
+    __tablename__ = "visualizer_blend_themes"
+
+    blend_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("blends.id", ondelete="CASCADE"), primary_key=True)
+    action: Mapped[dict[str, Any]] = _jsonb()
+    set_by_member_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("blend_members.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_visualizer_blend_themes_member", "set_by_member_id"),)
+
+
+class VisualizerBlendThemeOff(Base):
+    """Somebody who doesn't want the look a Blend shares. It stays while the Blend chooses another one, until they want it
+    again."""
+
+    __tablename__ = "visualizer_blend_theme_offs"
+
+    blend_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("blends.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = _user(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_visualizer_blend_theme_offs_user", "user_id"),)
+
+
 # --- settings and numbers ----------------------------------------------------------------------------------------------
 
 

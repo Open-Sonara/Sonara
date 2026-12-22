@@ -25,6 +25,7 @@ import { canUseVisualizer, vizBuilt } from "@/lib/viz-app/nav";
 import { useVisualizerOnForMe } from "@/lib/viz-app/on-for-me";
 import { type NeighborAction, type NeighborKind, neighborKey, neighborsApi, ownColors, type VizNeighbor } from "@/lib/viz-app/neighbors";
 import { ActionEditor } from "../rules/rule-editor";
+import { BlendSharedSection } from "./blend-shared";
 
 const THING: Record<NeighborKind, string> = { playlist: "playlist", collection: "Collection", blend: "Blend", era: "era", chapter: "chapter" };
 
@@ -122,78 +123,91 @@ function Body({ neighbor, name, onClose }: { neighbor: VizNeighbor; name: string
   const colors = theirs?.colors ?? [];
   const basis = neighbor.colors?.basis;
   const usingTheirs = colors.length > 0 && action.palette === "custom" && JSON.stringify(action.colors) === JSON.stringify(colors);
+  const blend = neighbor.kind === "blend" && neighbor.shared;
   return (
-    <form
-      className="grid gap-5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        setTried(true);
-        if (!problem) save.mutate();
-      }}
-    >
+    <div className="grid gap-5">
       <DialogHeader className="pr-8">
         <DialogTitle>Visualizer for {name}</DialogTitle>
         <DialogDescription>
-          While you play from this {thing}, the visualizer shows what you choose here. It comes before your other rules, and only you see it: others who play it keep their own.
+          {blend
+            ? "What the Blend shares with everybody in it, and what you choose for yourself."
+            : `While you play from this ${thing}, the visualizer shows what you choose here. It comes before your other rules, and only you see it: others who play it keep their own.`}
         </DialogDescription>
       </DialogHeader>
-      {rule?.problem && (
-        <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm">
-          {PROBLEM[rule.problem] ?? "It’s passed over at the moment."}
-        </p>
-      )}
-      {rule?.then && <p className="text-sm text-muted-foreground">Now: {rule.then}</p>}
-      {theirs && basis && basis !== "none" && (
-        <div className="grid gap-2 rounded-xl border p-3" data-testid="viz-for-colors">
-          <p className="text-sm font-medium">The colors {BASIS[basis]}</p>
-          <ul className="flex flex-wrap gap-1.5" aria-label={`The colors ${BASIS[basis]}`}>
-            {colors.map((c) => (
-              <li key={c} className="size-7 rounded-md border" style={{ backgroundColor: c }} title={c}>
-                <span className="sr-only">{c}</span>
-              </li>
-            ))}
-          </ul>
-          <Button type="button" variant="outline" size="sm" className="w-fit" disabled={usingTheirs} onClick={() => setAction((a) => ({ ...a, ...theirs }))}>
-            {usingTheirs ? "It uses these colors" : "Use these colors"}
-          </Button>
-        </div>
-      )}
-      <ActionEditor action={action} onChange={setAction} />
-      {tried && problem && (
-        <p className="text-sm text-destructive" role="alert">
-          {problem}
-        </p>
-      )}
-      {rule && (
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span>
-            <span className="font-medium">On</span>
-            <span className="block text-xs text-muted-foreground">Off: it’s kept, and your other rules decide meanwhile.</span>
-          </span>
-          <Switch checked={on} onCheckedChange={setOn} aria-label="On" />
-        </div>
-      )}
-      {neighbor.other_rules > 0 && (
-        <p className="text-sm text-muted-foreground">
-          {neighbor.other_rules === 1 ? "One more of your rules names" : `${neighbor.other_rules} more of your rules name`} this {thing}; this one comes first.{" "}
-          <Link href="/visualizer/rules" className="text-foreground underline underline-offset-4">
-            See your rules
-          </Link>
-        </p>
-      )}
-      <DialogFooter className="gap-2">
-        {rule && (
-          <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={clear.isPending} onClick={() => clear.mutate()}>
-            {clear.isPending ? "Taking it away…" : "Take it away"}
-          </Button>
+      {blend && <BlendSharedSection neighbor={neighbor} name={name} />}
+      <form
+        className="grid gap-5"
+        aria-label={blend ? "Just for you" : undefined}
+        onSubmit={(event) => {
+          event.preventDefault();
+          setTried(true);
+          if (!problem) save.mutate();
+        }}
+      >
+        {blend && (
+          <div className="grid gap-1">
+            <h3 className="text-sm font-medium">Just for you</h3>
+            <p className="text-xs text-muted-foreground">While you play from this Blend, this comes before what it shares and before your other rules. Only you see it.</p>
+          </div>
         )}
-        <Button type="button" variant="outline" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button type="submit" disabled={save.isPending} data-testid="viz-for-save">
-          {save.isPending ? "Saving…" : "Save"}
-        </Button>
-      </DialogFooter>
-    </form>
+        {rule?.problem && (
+          <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm">
+            {PROBLEM[rule.problem] ?? "It’s passed over at the moment."}
+          </p>
+        )}
+        {rule?.then && <p className="text-sm text-muted-foreground">Now: {rule.then}</p>}
+        {theirs && basis && basis !== "none" && (
+          <div className="grid gap-2 rounded-xl border p-3" data-testid="viz-for-colors">
+            <p className="text-sm font-medium">The colors {BASIS[basis]}</p>
+            <ul className="flex flex-wrap gap-1.5" aria-label={`The colors ${BASIS[basis]}`}>
+              {colors.map((c) => (
+                <li key={c} className="size-7 rounded-md border" style={{ backgroundColor: c }} title={c}>
+                  <span className="sr-only">{c}</span>
+                </li>
+              ))}
+            </ul>
+            <Button type="button" variant="outline" size="sm" className="w-fit" disabled={usingTheirs} onClick={() => setAction((a) => ({ ...a, ...theirs }))}>
+              {usingTheirs ? "It uses these colors" : "Use these colors"}
+            </Button>
+          </div>
+        )}
+        <ActionEditor action={action} onChange={setAction} />
+        {tried && problem && (
+          <p className="text-sm text-destructive" role="alert">
+            {problem}
+          </p>
+        )}
+        {rule && (
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <span>
+              <span className="font-medium">On</span>
+              <span className="block text-xs text-muted-foreground">Off: it’s kept, and your other rules decide meanwhile.</span>
+            </span>
+            <Switch checked={on} onCheckedChange={setOn} aria-label="On" />
+          </div>
+        )}
+        {neighbor.other_rules > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {neighbor.other_rules === 1 ? "One more of your rules names" : `${neighbor.other_rules} more of your rules name`} this {thing}; this one comes first.{" "}
+            <Link href="/visualizer/rules" className="text-foreground underline underline-offset-4">
+              See your rules
+            </Link>
+          </p>
+        )}
+        <DialogFooter className="gap-2">
+          {rule && (
+            <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={clear.isPending} onClick={() => clear.mutate()}>
+              {clear.isPending ? "Taking it away…" : "Take it away"}
+            </Button>
+          )}
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={save.isPending} data-testid="viz-for-save">
+            {save.isPending ? "Saving…" : "Save"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </div>
   );
 }
