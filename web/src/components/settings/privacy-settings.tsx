@@ -24,6 +24,7 @@ import { forgetWaitingPlays } from "@/lib/player/play-reporting";
 import { ImportedHistorySection } from "./imported-history";
 import { useHashScroll } from "./service-keys";
 import { HistoryImportSection, PublicProfileSection } from "./public-profile";
+import { VisualizerPrivacySummary } from "@/components/visualizer/displays/privacy-summary";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
 import { TimeMachineDataSection } from "@/components/timemachine/settings/privacy-section";
@@ -202,6 +203,7 @@ export function PrivacySettingsPage() {
       {canStream && <KeptHowLong />}
       <PublicProfileSection />
       <ModuleSharing />
+      {canStream && <VisualizerPrivacySummary />}
       {canStream && <TimeMachineDataSection />}
       {canStream && <AnalyticsData />}
       <DownloadData />

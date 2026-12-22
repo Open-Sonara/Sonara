@@ -7,6 +7,8 @@ import type { Overlay } from "./types";
 
 /** The page of another screen. */
 export const DISPLAY_PATH = "/visualizer-display";
+/** The section of displays and overlays in the visualizer's center. */
+export const DISPLAYS_PAGE = "/visualizer/displays";
 
 /** What a picture rests on, as the server says it (`basis`). */
 export function basisWords(basis: string): string {
