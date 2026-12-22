@@ -69,6 +69,9 @@ def test_what_isnt_an_address(kind: str, text: str) -> None:
     ("wled", "8.8.8.8", "address_public"), ("hue", "8.8.8.8", "address_public"), ("openrgb", "8.8.8.8", "address_public"),
     ("home_assistant", "http://8.8.8.8", "address_plain_http"), ("home_assistant", "127.0.0.1", "address_loopback"),
     ("wled", "nobody.lan", "dns"),
+    ("wled", "100.100.100.200", "address_reserved"), ("wled", "http://[fd00:ec2::254]", "address_reserved"),
+    ("home_assistant", "https://168.63.129.16", "address_reserved"),
+    ("wled", "http://[2002:7f00:1::1]", "address_reserved"), ("home_assistant", "https://[2001:0:4136:e378::1]", "address_reserved"),
 ])  # fmt: skip
 def test_addresses_that_are_never_reached(kind: str, text: str, code: str) -> None:
     with pytest.raises(LightError) as caught:

@@ -451,12 +451,17 @@ def test_hue_pairing(lights_net: Net, signify: fakes.Authority) -> None:
 
 
 def test_hue_with_a_certificate_of_its_own(lights_net: Net, signify: fakes.Authority) -> None:
-    """A very old bridge: its own certificate is remembered, and no other is accepted afterwards."""
+    """A very old bridge: asked for nothing until its certificate is accepted, which is remembered, and no other is accepted
+    afterwards."""
     del signify
     bridge = fakes.HueBridge()
     ip = lights_net.add(bridge, "192.168.7.50")
     bridge.pressed = True
-    met, key = run(hue.pair(network.parse("hue", ip)))
+    with pytest.raises(LightError) as caught:
+        run(hue.pair(network.parse("hue", ip)))
+    assert caught.value.code == "certificate_unknown" and caught.value.details["bridge_id"] == BRIDGE
+    assert bridge.said("POST", "/api") == []
+    met, key = run(hue.pair(network.parse("hue", ip), caught.value.details["pem"]))
     assert met.id == BRIDGE
     assert "BEGIN CERTIFICATE" in met.certificate
     options = {"bridge_id": met.id, "certificate": met.certificate}

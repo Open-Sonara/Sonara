@@ -1,8 +1,10 @@
 """The only way from here to a device: addresses, HTTP, UDP, TCP and certificates.
 
 **Addresses** are entered by an administrator. A name is resolved once per connection, every address it stands for is checked,
-and the checked one is used, so a name can't point somewhere else afterwards (:func:`pin`). Never reached: this server itself,
-link-local (also the cloud's metadata service), multicast and reserved addresses. WLED, Hue and OpenRGB are reached on private
+and the checked one is used, so a name can't point somewhere else afterwards (:func:`pin`). Never reached: loopback,
+link-local (also most clouds' metadata service), the other metadata services clouds are known to have, addresses that
+carry another one inside (6to4, Teredo), multicast and reserved addresses. The server's other addresses on the network
+aren't known here: an administrator who names one reaches the server as any device on that network would. WLED, Hue and OpenRGB are reached on private
 addresses only: they have no protection worth the name on the internet. Home Assistant may be anywhere, on the internet only
 over https.
 
@@ -42,6 +44,10 @@ __all__ = ["Address", "Datagrams", "Http", "Pinned", "certificate_of", "connect"
 
 TIMEOUT_S = 4.0
 MAX_ANSWER = 256 * 1024
+
+# Where clouds answer questions about the machine itself, besides link-local 169.254.169.254
+_METADATA = frozenset(map(ipaddress.ip_address, ("100.100.100.200", "168.63.129.16", "fd00:ec2::254")))
+_TUNNELS = (ipaddress.ip_network("2002::/16"), ipaddress.ip_network("2001::/32"))  # 6to4 and Teredo
 
 # Replaced in tests: where a checked address is really found (a stand-in on this machine).
 redirect: Callable[[str, int], tuple[str, int]] | None = None
@@ -122,6 +128,8 @@ def _check(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, address: Address, 
         ip = ip.ipv4_mapped
     if ip.is_loopback or ip.is_unspecified:
         raise LightError("address_loopback")
+    if ip in _METADATA or any(ip in tunnel for tunnel in _TUNNELS):
+        raise LightError("address_reserved")
     try:
         outbound.check_address(ip, allow_private=True)
     except outbound.UnsafeDestination:

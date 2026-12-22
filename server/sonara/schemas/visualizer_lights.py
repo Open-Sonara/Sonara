@@ -258,9 +258,12 @@ class LightTested(Schema):
 
 
 class LightPairing(Written):
+    """``certificate``: the one a bridge not signed by Signify showed, sent back once somebody compared it."""
+
     model_config = ConfigDict(extra="forbid")
 
     address: str = Field(min_length=1, max_length=300)
+    certificate: str | None = Field(default=None, max_length=16_384)
 
 
 class LightPaired(Schema):
@@ -272,6 +275,7 @@ class LightPaired(Schema):
     verified: bool | None
     pairing: str | None
     error: LightProblem | None
+    certificate: LightCertificateShown | None = None
 
 
 class LightDevices(Schema):
