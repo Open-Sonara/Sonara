@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ListMusic, MicVocal } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { ExplicitBadge } from "@/components/library/explicit-badge";
 import { artistNames } from "@/lib/player/types";
@@ -33,8 +33,15 @@ export function FullScreenPlayer() {
   // seek bar, previous, play/pause and next at the bottom. Wider, they sit beside the controls.
   const wide = useMediaQuery("(min-width: 64rem)");
   const strip = showQueue && !wide;
-  // Phase 44: the Visualizer's view takes the artwork's place.
+  // Phase 44: the Visualizer's view takes the artwork's place; on narrow screens opening it puts the queue or lyrics away.
   const picture = useVizPlayer((s) => s.mode === "view");
+  useEffect(
+    () =>
+      useVizPlayer.subscribe((s, prev) => {
+        if (s.mode === "view" && prev.mode !== "view" && !window.matchMedia("(min-width: 64rem)").matches) setSide(null);
+      }),
+    [],
+  );
 
   return (
     <DialogPrimitive.Root open={open && Boolean(track)} onOpenChange={setOpen}>

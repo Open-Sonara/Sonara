@@ -107,6 +107,8 @@ export interface VizPlayerState {
   hosts: number;
   /** The preset's controls that do something in the picture as drawn now. */
   quick: VizQuickControl[];
+  /** Back in the view from immersive or ambient: the view gives the keyboard's focus to the button that opened it. */
+  back: "immersive" | "ambient" | null;
 }
 
 const INITIAL: VizPlayerState = {
@@ -126,6 +128,7 @@ const INITIAL: VizPlayerState = {
   wantsLyrics: false,
   hosts: 0,
   quick: [],
+  back: null,
 };
 
 export const useVizPlayer = create<VizPlayerState>()(() => ({ ...INITIAL }));
@@ -188,7 +191,7 @@ export function closeViz(options: { all?: boolean; keepPlayer?: boolean } = {}):
   const { mode, from } = useVizPlayer.getState();
   if (mode === null) return;
   if (!options.all && mode !== "view" && from === "view") {
-    useVizPlayer.setState({ mode: "view", from: null, needsClick: false });
+    useVizPlayer.setState({ mode: "view", from: null, needsClick: false, back: mode });
     useUiStore.getState().setFullScreenPlayerOpen(true);
     return;
   }

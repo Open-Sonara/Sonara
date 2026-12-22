@@ -7,7 +7,7 @@
  */
 import { ChevronDown, Info, Maximize, MoonStar, SunMedium } from "lucide-react";
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PlayerButton } from "@/components/player/player-controls";
@@ -108,6 +108,14 @@ export function VizView({ className }: { className?: string }) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   useVizKeys("view");
+  // Back from immersive or ambient: the keyboard's focus goes to the button that opened it (after the dialog's own).
+  useEffect(() => {
+    const back = useVizPlayer.getState().back;
+    if (!back) return;
+    useVizPlayer.setState({ back: null });
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="viz-open-${back}"]`)?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const name = stage?.state === "stopped" ? "Lighter picture" : (shown?.name ?? "Starting…");
   return (
     <div className="mx-auto grid w-full max-w-[min(26rem,62vh)] gap-2" data-testid="viz-view">
