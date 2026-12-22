@@ -29,6 +29,24 @@ describe("the player bar's controls", () => {
   });
 });
 
+describe("the Visualizer's button in the bar", () => {
+  const withViz = { video: false, devices: true, visualizer: true };
+
+  it("needs 36 px more, beside Full screen", () => {
+    expect(controlsWidth(new Set(), withViz)).toBe(378);
+    expect(controlsWidth(new Set(), { video: true, devices: true, visualizer: true })).toBe(414);
+    expect(controlsWidth(new Set(["visualizer"]), withViz)).toBe(342);
+  });
+
+  it("is the first to move into More, and only when it's there", () => {
+    expect([...collapsedControls(378, withViz)]).toEqual([]);
+    expect([...collapsedControls(370, withViz)]).toEqual(["visualizer"]);
+    expect([...collapsedControls(330, withViz)]).toEqual(["visualizer", "fullscreen"]);
+    expect([...collapsedControls(330, all)]).toEqual(["fullscreen"]);
+    expect(controlsWidth(collapsedControls(10, withViz), withViz)).toBe(controlsWidth(collapsedControls(10, all), all));
+  });
+});
+
 describe("the quality chip", () => {
   it("is the short form, never with units or notes", () => {
     expect(qualityShort({ codec: "flac", lossless: true, transcoded: false, sample_rate_hz: 44_100, bitrate_kbps: 900, bit_depth: 16 })).toBe("FLAC 16/44.1");

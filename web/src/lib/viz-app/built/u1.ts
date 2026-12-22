@@ -5,7 +5,7 @@
  */
 export const BUILT = {
   /** The visualizer in the player: the button, the view, immersive and ambient. */
-  player: false,
+  player: true,
   /** `/visualizer/settings`. */
-  settings: false,
+  settings: true,
 };
