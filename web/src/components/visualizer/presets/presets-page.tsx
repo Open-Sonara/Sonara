@@ -10,7 +10,7 @@
 import { FileUp, SearchX, Waves, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
@@ -25,7 +25,7 @@ import { usePreset, useVizCapabilities, useVizSettings } from "@/lib/viz-app/use
 import { type CommunityEntry, CommunityDialog, CommunityShelf, CommunityView, useCommunity } from "./community";
 import { type DialogPart, type Gallery, GalleryProvider, usePinnedPresets } from "./gallery-context";
 import { activeFilters, GalleryToolbar } from "./gallery-toolbar";
-import { AllPresets, ResultsGrid, Shelves } from "./gallery-views";
+import { AllPresets, CardsSkeleton, ResultsGrid, Shelves } from "./gallery-views";
 import { ImportDialog } from "./import-dialog";
 import { PresetCard } from "./preset-card";
 import { PresetDialog } from "./preset-dialog";
@@ -81,6 +81,12 @@ export function PresetsPage() {
   const [dialog, setDialog] = useState<{ ref: PresetRef; part: DialogPart; preset: GalleryPreset } | null>(null);
   const [entry, setEntry] = useState<CommunityEntry | null>(null);
   const [importing, setImporting] = useState(false);
+  // After "Show all" or a kind, the keyboard goes on from what was found (the button that was pressed is gone).
+  const toResults = useRef(false);
+  const narrowTo = (changes: Partial<GalleryFilters>) => {
+    toResults.current = true;
+    setFilters(changes);
+  };
 
   const go = useCallback(
     (search: string, how: "push" | "replace" = "push") => {
@@ -125,6 +131,11 @@ export function PresetsPage() {
   const narrowing = filtering(filters);
   const found = useMemo(() => (narrowing || filters.sort !== "recommended" ? sorted(presets.filter((p) => matches(p, filters, categoryLabel)), filters.sort) : []), [presets, filters, narrowing, categoryLabel]);
   const rows = useMemo(() => shelves(presets), [presets]);
+  useEffect(() => {
+    if (!toResults.current || !(narrowing || filters.sort !== "recommended")) return;
+    toResults.current = false;
+    document.getElementById("viz-found")?.focus();
+  }, [filters, narrowing]);
   const kindCounts = useMemo(() => kinds(presets, categories), [presets, categories]);
   const hidden = hiddenCategories(settings?.disabled_categories ?? [], categories);
   const chips = activeFilters(filters, categoryLabel);
@@ -137,7 +148,7 @@ export function PresetsPage() {
   } else if (list.isPending) {
     body = (
       <LoadingRegion label="Loading the presets">
-        <ListSkeleton rows={3} />
+        <CardsSkeleton />
       </LoadingRegion>
     );
   } else if (!list.data) {
@@ -162,9 +173,9 @@ export function PresetsPage() {
   } else {
     body = (
       <>
-        {rows.length > 0 && <Shelves rows={rows} onShowAll={(all) => setFilters(all)} />}
+        {rows.length > 0 && <Shelves rows={rows} onShowAll={narrowTo} />}
         {communityItems.length > 0 && <CommunityShelf items={communityItems} onOpen={setEntry} onShowAll={() => go("?view=community")} />}
-        <AllPresets presets={presets} kinds={kindCounts} onKind={(category) => setFilters({ category })} />
+        <AllPresets presets={presets} kinds={kindCounts} onKind={(category) => narrowTo({ category })} />
       </>
     );
   }
@@ -193,7 +204,7 @@ export function PresetsPage() {
         {community ? null : <GalleryToolbar filters={filters} onChange={setFilters} categories={categories.filter((c) => !settings?.disabled_categories.includes(c.id))} />}
         {(narrowing || filters.sort !== "recommended") && !community && list.data && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span aria-live="polite" className="text-muted-foreground" data-testid="viz-found">
+            <span id="viz-found" tabIndex={-1} aria-live="polite" className="text-muted-foreground outline-none" data-testid="viz-found">
               {found.length === 1 ? "1 preset" : `${found.length} presets`}
             </span>
             {chips.map((chip) => (
@@ -209,7 +220,7 @@ export function PresetsPage() {
             )}
           </div>
         )}
-        {community && <CommunitySearch q={filters.q} onChange={(q) => setFilters({ q }, "replace")} />}
+        {community && registry.configured && <CommunitySearch q={filters.q} onChange={(q) => setFilters({ q }, "replace")} />}
         {opened && !community && <OpenedPreset key={opened} preset={opened} listed={findPreset(presets, opened)} listing={list.isPending} onClose={() => go(filterSearch(filters))} />}
         {body}
         {hidden.length > 0 && !community && (

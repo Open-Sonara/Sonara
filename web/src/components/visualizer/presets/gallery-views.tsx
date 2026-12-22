@@ -9,9 +9,25 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ScrollRow } from "@/components/ui/scroll-row";
+import { Skeleton } from "@/components/ui/skeleton";
 import { type GalleryFilters, type KindCount, SHELF_SIZE, type Shelf } from "@/lib/viz-app/center/gallery";
 import type { GalleryPreset } from "@/lib/viz-app/center/types";
 import { PresetCard } from "./preset-card";
+
+/** While the presets load: the shape of a few cards, so the page doesn't jump when they come. */
+export function CardsSkeleton({ count = 6 }: { count?: number }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-x-4 gap-y-6" aria-hidden>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="grid content-start gap-2">
+          <Skeleton className="aspect-video w-full rounded-lg" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-3 w-1/2" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Shelves({ rows, onShowAll }: { rows: Shelf[]; onShowAll: (filters: Partial<GalleryFilters>) => void }) {
   return (
@@ -141,7 +157,10 @@ export function AllPresets({ presets, kinds, onKind }: { presets: GalleryPreset[
             <li key={kind.id} className="shrink-0">
               <Button variant="outline" size="sm" className="rounded-full" onClick={() => onKind(kind.id)} title={kind.description || undefined}>
                 {kind.label}
-                <span className="text-muted-foreground tabular-nums">{kind.count}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  <span className="sr-only">: </span>
+                  {kind.count}
+                </span>
               </Button>
             </li>
           ))}

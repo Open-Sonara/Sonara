@@ -159,7 +159,14 @@ export function CommunityView({ q, onOpen, canManage }: { q: string; onOpen: (en
       <EmptyState
         icon={Library}
         title="No community directory here"
-        description={canManage ? "This server has no registry. You can turn it on in Settings → Modules → Directory." : "This server has no registry. Files from the community can still be imported."}
+        description={canManage ? "This server has no registry. You can add its address in Settings → Modules → Directory. Files from the community can still be imported." : "This server has no registry. Files from the community can still be imported."}
+        action={
+          canManage ? (
+            <Button variant="outline" asChild>
+              <Link href="/settings/modules">Open the module settings</Link>
+            </Button>
+          ) : undefined
+        }
       />
     );
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);

@@ -10,7 +10,7 @@ import { VisualizerCenterShell } from "../center-shell";
 import { PresetsPage } from "./presets-page";
 
 let search = "";
-const { api, center, previews, router, toasts, bin, library } = vi.hoisted(() => ({
+const { api, center, previews, router, toasts, bin, library, registry } = vi.hoisted(() => ({
   api: { capabilities: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), presets: vi.fn(), preset: vi.fn(), mark: vi.fn() },
   center: { remove: vi.fn(), check: vi.fn(), importPreset: vi.fn(), uploadImage: vi.fn(), setPreview: vi.fn() },
   previews: { useHub: vi.fn(), hold: vi.fn(), play: vi.fn(), stop: vi.fn(), setControl: vi.fn(), still: vi.fn() },
@@ -18,6 +18,7 @@ const { api, center, previews, router, toasts, bin, library } = vi.hoisted(() =>
   toasts: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
   bin: { list: vi.fn(), restore: vi.fn() },
   library: vi.fn(),
+  registry: { catalog: vi.fn(), template: vi.fn(), applyTemplate: vi.fn() },
 }));
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/visualizer", useSearchParams: () => new URLSearchParams(search), useRouter: () => router }));
@@ -39,7 +40,7 @@ vi.mock("@/lib/viz-app/modules", async (original) => {
 vi.mock("@/lib/vault/recycle", () => ({ recycleApi: bin }));
 vi.mock("@/lib/api/endpoints", async (original) => {
   const actual = await original<typeof import("@/lib/api/endpoints")>();
-  return { ...actual, workspaceApi: { ...actual.workspaceApi, library }, registryApi: { ...actual.registryApi, catalog: vi.fn().mockResolvedValue({ configured: false, templates: [] }) } };
+  return { ...actual, workspaceApi: { ...actual.workspaceApi, library }, registryApi: { ...actual.registryApi, ...registry } };
 });
 
 function page(node: ReactNode = <PresetsPage />) {
@@ -57,11 +58,12 @@ const mine = vizPreset({ ref: "preset:11111111-1111-4111-8111-111111111111", nam
 
 beforeEach(() => {
   search = "";
-  for (const fn of [...Object.values(api), ...Object.values(center), ...Object.values(previews), ...Object.values(router), ...Object.values(bin), library, toasts, toasts.success, toasts.error]) fn.mockReset();
+  for (const fn of [...Object.values(api), ...Object.values(center), ...Object.values(previews), ...Object.values(router), ...Object.values(bin), ...Object.values(registry), library, toasts, toasts.success, toasts.error]) fn.mockReset();
   api.settings.mockResolvedValue(vizSettingsAnswer());
   api.capabilities.mockResolvedValue(vizCapabilities());
   api.presets.mockResolvedValue({ items: [vizPreset(), vizPreset({ ref: "builtin:minimal", name: "Minimal", category: "spectrum", motion: "medium" })], next_cursor: null });
   library.mockResolvedValue({ items: [] });
+  registry.catalog.mockResolvedValue({ configured: false, server_version: "1.16.0", themes: [], templates: [] });
   previews.hold.mockReturnValue(() => {});
   previews.play.mockResolvedValue(undefined);
 });
@@ -75,7 +77,7 @@ describe("the gallery", () => {
     expect(within(screen.getByTestId("viz-presets")).getAllByTestId("viz-preset").map((c) => c.dataset.ref)).toEqual(["builtin:aurora", "preset:44444444-4444-4444-8444-444444444444"]);
     expect(within(card("Kim’s lines")).getByText(/^Shared by Kim/)).toBeInTheDocument();
     const kinds = screen.getByRole("list", { name: "Kinds of presets" });
-    expect(within(kinds).getAllByRole("button").map((b) => b.textContent)).toEqual(["Spectrum1", "Abstract1"]); // the server's order
+    expect(within(kinds).getAllByRole("button").map((b) => b.textContent)).toEqual(["Spectrum: 1", "Abstract: 1"]); // the server's order
     expect(within(screen.getByTestId("viz-shelves")).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Shared here"]);
     first.unmount();
 
@@ -256,5 +258,34 @@ describe("importing", () => {
     page();
     await screen.findByTestId("viz-presets");
     expect(screen.queryByTestId("viz-import-open")).toBeNull();
+  });
+});
+
+describe("the community's presets", () => {
+  const release = { version: "1.2.0", manifest_url: "https://registry.example/dusk.json", manifest_sha256: "ab", manifest_signature: "sig", released_at: "2026-11-01T00:00:00Z", notes: null, changelog_url: null, sonara_api_version: "1", minimum_sonara_version: null, maximum_sonara_version: null, image: null, image_digest: null, problems: [] };
+  const dusk = { id: "io.example.dusk", name: "Dusk", description: "Slow colors.", author: "Ana", license: "MIT", official: false, directory: "registry", kind: "visualizer_preset", categories: [], tags: ["calm"], repository: null, documentation: null, homepage: null, security_review: null, releases: [release], latest: "1.2.0", latest_compatible: "1.2.0", compatible: true, installed_version: null, installed_status: null, update_available: null, visualizer: { category: "abstract", flashing: "none", motion: "low" } };
+
+  it("aren't asked for or shown when the server has no directory", async () => {
+    page();
+    await screen.findByTestId("viz-presets");
+    expect(screen.queryByTestId("viz-community")).toBeNull();
+  });
+
+  it("show their facts before anything is installed, play only when asked, and install the chosen version", async () => {
+    registry.catalog.mockResolvedValue({ configured: true, server_version: "1.16.0", themes: [], templates: [dusk, { ...dusk, id: "io.example.layout", kind: "layout" }] });
+    registry.template.mockResolvedValue({ id: dusk.id, kind: dusk.kind, name: "Dusk", version: "1.2.0", author: "Ana", license: "MIT", description: "Slow colors.", content: { format: "sonara.visualizer.preset" }, official: false, can_apply: true, manifest_sha256: "ab", visualizer: { flashing: "mild", motion: "low", requirements: { backends: ["webgl2"], cost: 30, code: true, images: 0, sources: [], groups: [] }, presets: [], builtin: [], device_types: [], notes: [] } });
+    registry.applyTemplate.mockResolvedValue({ kind: dusk.kind, name: "Dusk", preset_ref: "preset:55555555-5555-4555-8555-555555555555" });
+    page();
+    const row = await screen.findByTestId("viz-community");
+    expect(within(row).getAllByRole("heading").map((h) => h.textContent)).toEqual(["From the community", "Dusk"]); // only what's for the Visualizer
+    await userEvent.click(within(row).getByRole("button", { name: "Dusk" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("May flash a little")).toBeInTheDocument();
+    expect(within(dialog).getByText("It has shader code of its own.")).toBeInTheDocument();
+    expect(registry.template).toHaveBeenCalledWith(dusk.id, "1.2.0");
+    expect(previews.play).not.toHaveBeenCalled(); // its code runs only when somebody asks
+    await userEvent.click(within(dialog).getByTestId("viz-community-install"));
+    expect(registry.applyTemplate).toHaveBeenCalledWith(dusk.id, { version: "1.2.0" });
+    expect(await within(dialog).findByRole("link", { name: "Show it" })).toHaveAttribute("href", expect.stringContaining("preset%3A55555555"));
   });
 });
