@@ -838,6 +838,31 @@ describe("a module's visualizer in the picture", () => {
     expect(stage().resume).toHaveBeenCalled();
   });
 
+  it("started from the gallery before any picture was drawn, holds for the song that plays, also in immersive", async () => {
+    server.pick.mockResolvedValue(picked("builtin:halo"));
+    const session = vizSession();
+    session.update({ settings, device: DEVICE_DEFAULTS, track: track("t1"), on: true });
+    openViz("view");
+    // Before any place asked for the picture: what the gallery's Start does.
+    expect(await session.chooseModule(waves)).toBe("done");
+    expect(JSON.parse(JSON.stringify(useVizPlayer.getState().module))).toMatchObject({ ref: WAVES });
+    session.place(document.createElement("div"), "view");
+    openViz("immersive");
+    session.place(document.createElement("div"), "immersive");
+    await settle();
+    await settle();
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    expect(useVizPlayer.getState().top).toBe("immersive");
+    expect(stage().shows).toHaveLength(0);
+    // The same song again (a seek, the player telling it twice) changes nothing; the next song ends the choice.
+    session.update({ track: track("t1") });
+    await settle();
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    session.update({ track: track("t2") });
+    await until(() => stage().shows.at(-1)?.ref === "builtin:halo");
+    expect(useVizPlayer.getState().module).toBeNull();
+  });
+
   it("gives way when its module goes away, and isn't shown when it isn't there", async () => {
     server.pick.mockResolvedValue(picked("builtin:halo"));
     const session = start();

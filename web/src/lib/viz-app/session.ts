@@ -396,7 +396,9 @@ export class PlayerSession {
         useVizPlayer.setState({ notice: "That module visualizer isn’t here any more: its module is off, or custom components are switched off in your settings." });
         return "not_found";
       }
-      this.held = { ref, cause: "person", trackId: this.trackId, scope: this.inputs.settings?.keep_choice ?? "song" };
+      // The stage first: with it the session knows the song the choice is held for.
+      await this.ensure();
+      this.held = { ref, cause: "person", trackId: this.trackId ?? this.inputs.track?.id ?? null, scope: this.inputs.settings?.keep_choice ?? "song" };
       this.rotation = null;
       this.keepHeld();
       await this.showModule({ ref, ...choice });
@@ -672,7 +674,7 @@ export class PlayerSession {
     }
     if (this.stage) this.applyDevice();
     void this.ensure().then(() => {
-      if (!this.shown) void this.decide(true);
+      if (!this.shown && !this.module) void this.decide(true);
     });
   }
 
@@ -1110,6 +1112,8 @@ export class PlayerSession {
 
   private trackChanged(trackId: string | null): void {
     const first = this.trackId === null && !this.shown;
+    // A choice made before the song was known holds for the song that comes.
+    if (this.held && this.held.trackId === null && this.trackId === null && trackId) this.held = { ...this.held, trackId };
     this.trackId = trackId;
     this.liveSince = performance.now();
     this.applyTrack();
