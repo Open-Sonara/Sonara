@@ -146,6 +146,14 @@ describe("The look a Blend shares", () => {
     expect(await screen.findByText("Chosen by you")).toBeInTheDocument();
   });
 
+  it("says when an archived or ended Blend's look isn't used", async () => {
+    neighbors.get.mockResolvedValue(blend({ ...sharing, problem: "ended" }));
+    wrap(<VisualizerForButton kind="blend" id={ID} name="Kitchen" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    const section = screen.getByRole("region", { name: "Shared with everybody in Kitchen" });
+    expect(section).toHaveTextContent("This Blend is archived or has ended, so its look isn’t used now");
+  });
+
   it("says why a preset can't be shared, in the server's words", async () => {
     neighbors.get.mockResolvedValue(blend({ ...sharing, can_change: true, set_by: { name: "You", you: true } }));
     neighbors.share.mockRejectedValue(new ApiError({ status: 422, code: "validation_error", message: "Check the fields.", details: { fields: { "action.preset": ["is only yours: share it with the server first, so everybody in the Blend can see it"] } } }));

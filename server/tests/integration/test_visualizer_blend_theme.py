@@ -135,6 +135,29 @@ def test_only_who_may_change_the_blends_settings_sets_it(world: World) -> None:
     _code(world.ana.put(world.url, json={"action": {"preset": first}}), 409, "blend_archived")
 
 
+def test_an_ended_blend_shares_its_look_again_only_once_its_restored(world: World) -> None:
+    db, ana = world.db, world.users["ana"]
+    world.share(world.ana, preset=world.calm[0])
+    assert world.pick(world.ben)["by"] == "blend"
+    assert world.shared(world.ben)["problem"] is None
+    for status in ("archived", "expired"):
+        blend = db.get_one(Blend, world.blend.id)
+        if status == "archived":
+            blends.archive(db, blend, actor=ana)
+        else:
+            blend.status = "expired"
+        db.commit()
+        # nobody's picture follows it, and its page says why
+        assert world.pick(world.ben)["by"] == "default", status
+        assert world.pick(world.ana)["by"] == "default", status
+        assert world.shared(world.ben)["problem"] == "ended", status
+        assert world.shared(world.ben)["action"] == {"preset": world.calm[0]}, status
+        blends.restore(db, db.get_one(Blend, world.blend.id), actor=ana)
+        db.commit()
+        assert world.pick(world.ben)["by"] == "blend", status
+        assert world.shared(world.ben)["problem"] is None, status
+
+
 def test_what_a_blend_can_share(world: World) -> None:
     db, ana = world.db, world.users["ana"]
     private = refs.to_row(v.make_preset(db, ana, "Mine").id)

@@ -66,7 +66,7 @@ export interface BlendShared {
   preset: string | null;
   preset_preview_url: string | null;
   collection: string | null;
-  problem: "missing" | "category" | (string & {}) | null;
+  problem: "missing" | "category" | "ended" | (string & {}) | null;
   /** As the Blend names people to you: "You", their name, "A participant" or "A former participant". */
   set_by: { name: string; you: boolean } | null;
   updated_at: string | null;

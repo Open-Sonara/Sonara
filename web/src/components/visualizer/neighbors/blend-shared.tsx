@@ -20,6 +20,7 @@ import { ActionEditor } from "../rules/rule-editor";
 const PROBLEM: Record<string, string> = {
   missing: "What it shows isn’t there for you any more (it was deleted or isn’t shared now), so your own settings decide.",
   category: "Its kind of preset is switched off in your settings, so your own settings decide.",
+  ended: "This Blend is archived or has ended, so its look isn’t used now and your own settings decide. It comes back when the Blend is restored.",
 };
 
 const FIELD: Record<string, string> = { "action.preset": "The preset", "action.collection": "The collection" };

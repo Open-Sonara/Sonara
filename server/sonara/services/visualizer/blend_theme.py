@@ -37,12 +37,14 @@ from sonara.services.visualizer import collections, preferences, presets, rules
 __all__ = ["Shared", "Using", "clear", "for_moment", "look", "put", "set_off", "who_set"]
 
 _ALLOWED = frozenset({"preset", "collection", "palette", "colors"})
+ENDED = ("archived", "expired")  # a Blend's look is shared while it's open (also while it's paused)
 
 
 @dataclass(slots=True)
 class Shared:
     """What a member sees of it. ``action`` None: the Blend shares nothing. ``problem``: why it can't be shown to them
-    (``missing``: its preset or collection is gone or no longer shared; ``category``: they switched off its kind).
+    (``missing``: its preset or collection is gone or no longer shared; ``category``: they switched off its kind; ``ended``:
+    the Blend is archived or has ended, and its look comes back when it's restored).
     ``set_by``: as ``naming.attribution`` (None: nobody is recorded). ``can_change``: they may set it."""
 
     action: dict[str, Any] | None
@@ -96,7 +98,9 @@ def look(db: Session, user: User, blend_id: uuid.UUID) -> Shared:
         model = VisualizerCollection
         title = db.scalar(select(model.name).where(model.id == action.collection, collections.visible(user)))
     problem = None
-    if (action.preset and brief is None) or (action.collection and title is None):
+    if blend.status in ENDED:
+        problem = "ended"
+    elif (action.preset and brief is None) or (action.collection and title is None):
         problem = "missing"
     elif brief is not None and brief.category in preferences.get(db, user).disabled_categories:
         problem = "category"
@@ -130,9 +134,10 @@ def _check(db: Session, user: User, raw: Mapping[str, Any]) -> rules.Action:
 
 
 def _tell(db: Session, blend: Blend) -> None:
-    """Everybody's pages and players ask again (an event with the Blend's id only)."""
+    """Everybody's pages and players ask again. The event names no Blend: keys with ``visualizer:read`` get it too, and they
+    don't follow what happens in people's Blends (the ``blend`` channel is for sessions only)."""
     for user_id in access.user_ids(db, blend.id):
-        presets.told(db, user_id, "rules", blend_id=blend.id)
+        presets.told(db, user_id, "rules")
 
 
 def put(db: Session, user: User, blend_id: uuid.UUID, *, action: Mapping[str, Any]) -> Blend:
@@ -171,7 +176,7 @@ def set_off(db: Session, user: User, blend_id: uuid.UUID, *, off: bool) -> None:
     elif not off and there is not None:
         db.delete(there)
     db.flush()
-    presets.told(db, user.id, "rules", blend_id=blend.id)
+    presets.told(db, user.id, "rules")
 
 
 # --- while a song plays ------------------------------------------------------------------------------------------------------
@@ -212,6 +217,6 @@ def for_moment(db: Session, user: User, context: tuple[str, str] | None) -> Usin
         if row is None or action is None or _off(db, blend_id, user):
             continue
         blend = db.get(Blend, blend_id)
-        if blend is not None:
+        if blend is not None and blend.status not in ENDED:
             return Using(blend, action, who_set(db, blend, user, row.set_by_member_id))
     return None
