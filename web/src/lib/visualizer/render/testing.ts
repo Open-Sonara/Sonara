@@ -50,13 +50,16 @@ export interface FakeGl {
   /** What exists, by kind. */
   alive: Set<FakeThing>;
   draws: number;
+  /** Draws of a program with the frame's block (glsl.ts) while no buffer was bound for it: a driver refuses those. */
+  unbound: number;
   lost: boolean;
 }
 
 export function fakeGl(canvas: HTMLCanvasElement, options: FakeGlOptions = {}): FakeGl {
   const alive = new Set<FakeThing>();
-  const state: FakeGl = { gl: null as unknown as WebGL2RenderingContext, alive, draws: 0, lost: false };
+  const state: FakeGl = { gl: null as unknown as WebGL2RenderingContext, alive, draws: 0, unbound: 0, lost: false };
   const units: unknown[] = [];
+  let block: unknown = null;
   let unit = 0;
   let program: FakeProgram | null = null;
   let framebuffer: FakeThing | null = null;
@@ -98,6 +101,7 @@ export function fakeGl(canvas: HTMLCanvasElement, options: FakeGlOptions = {}): 
     bindTexture: (_target: number, texture: unknown) => void (units[unit] = texture),
     bindFramebuffer: (target: number, f: FakeThing | null) => void (target !== code("READ_FRAMEBUFFER") && (framebuffer = f)),
     framebufferTexture2D: (_t: number, _a: number, _k: number, texture: unknown) => void (framebuffer && (framebuffer.color = texture)),
+    bindBufferBase: (target: number, index: number, buffer: unknown) => void (target === code("UNIFORM_BUFFER") && index === 0 && (block = buffer)),
     readPixels: () => undefined,
     getQueryParameter: () => 0,
   };
@@ -105,6 +109,7 @@ export function fakeGl(canvas: HTMLCanvasElement, options: FakeGlOptions = {}): 
     if (state.lost) return;
     if (!program) throw new Error("Drawn without a program");
     if (framebuffer?.color) for (const u of program.uniforms) if (u.sampler && units[u.unit] === framebuffer.color) throw new Error(`${u.name} reads the texture that is drawn into`);
+    if (program.sources.some((source) => source.includes("uniform SonaraFrame")) && !block) state.unbound += 1;
     state.draws += 1;
   };
   for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) calls[name] = draw;
@@ -125,6 +130,8 @@ export function fakeGl(canvas: HTMLCanvasElement, options: FakeGlOptions = {}): 
         }
         if (name.startsWith("delete")) {
           if (args[0] && !alive.delete(args[0] as FakeThing)) throw new Error(`${name}: it was gone already`);
+          // A buffer that goes is no longer bound anywhere.
+          if (args[0] === block) block = null;
           return undefined;
         }
         return known?.(...args);

@@ -11,6 +11,8 @@ beforeEach(() => start());
 afterEach(() => {
   bench.stage.dispose();
   for (const { alive } of canvases.gl) expect([...alive]).toEqual([]);
+  // Every draw had the frame's numbers bound: a driver refuses one without (and Chromium says so in the console).
+  for (const { unbound } of canvases.gl) expect(unbound).toBe(0);
   canvases.restore();
 });
 
