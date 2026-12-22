@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from sonara.services.quality import decoding
 from sonara.services.visualizer import envelope
 from sonara.services.visualizer.lights import runtime, session
 from tests import lights_fakes as fakes
@@ -21,6 +22,9 @@ from tests.visualizer_files import recorded
 from tests.visualizer_live_helpers import FakeSource
 
 LIGHTS = f"{v.API}/lights"
+
+# The stored analysis decodes the track, which takes FFmpeg.
+pytestmark = pytest.mark.skipif(not decoding.available(), reason="FFmpeg isn't installed")
 
 
 @pytest.fixture(autouse=True)

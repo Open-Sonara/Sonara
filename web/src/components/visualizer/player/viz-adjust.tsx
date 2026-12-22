@@ -15,6 +15,8 @@ import { useVizLook, useVizQuick } from "./viz-controls";
 
 const percent = (v: number) => `${Math.round(v * 100)} %`;
 
+const THUMB = "size-6 border-0 bg-transparent before:absolute before:inset-1.5 before:rounded-full before:border before:border-ring before:bg-white";
+
 function SliderLine({ label, value, min, max, step, disabled, onChange, help }: { label: string; value: number; min: number; max: number; step: number; disabled?: boolean; onChange: (v: number) => void; help?: string | null }) {
   const id = useId();
   return (
@@ -30,7 +32,8 @@ function SliderLine({ label, value, min, max, step, disabled, onChange, help }: 
         value={[value]}
         disabled={disabled}
         onValueChange={([v]) => onChange(v)}
-        thumbProps={{ "aria-labelledby": id, "aria-valuetext": `${Math.round(value * 100)} percent` }}
+        // A 24 px target that looks like the usual 12 px thumb: the menu can lie close to the player's buttons on a phone.
+        thumbProps={{ "aria-labelledby": id, "aria-valuetext": `${Math.round(value * 100)} percent`, className: THUMB }}
       />
       {help && <span className="text-xs text-muted-foreground">{help}</span>}
     </div>

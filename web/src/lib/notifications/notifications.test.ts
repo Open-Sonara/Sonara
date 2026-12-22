@@ -52,6 +52,11 @@ describe("notifications", () => {
     expect(notificationTarget({ category: "playlists", data: { playlist_id: PID, execution_id: PID } })).toBe(`/playlists/${PID}`);
   });
 
+  it("opens the page of a light that was paused (Phase 44)", () => {
+    expect(notificationTarget({ category: "system", data: { kind: "visualizer_light", light_id: PID, code: "refused" } })).toBe(`/visualizer/lights/devices/${PID}`);
+    expect(notificationTarget({ category: "system", data: { kind: "visualizer_light", light_id: "../x" } })).toBe("/visualizer/lights#devices");
+  });
+
   it("opens the scrobbling page for an account that has to be connected again (Phase 43)", () => {
     expect(notificationTarget({ category: "scrobbling", data: { kind: "scrobbling_disconnected", account_id: PID } })).toBe("/settings/integrations/scrobbling");
   });

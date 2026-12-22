@@ -19,6 +19,7 @@ import { PeriodStats } from "@/components/timemachine/story/period-stats";
 import { RecommendationsPanel } from "@/components/timemachine/story/recommendations-panel";
 import { ReferencesView } from "@/components/timemachine/story/references";
 import { Button } from "@/components/ui/button";
+import { VisualizerForButton } from "@/components/visualizer/neighbors/visualizer-for";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { errorMessage, isApiError } from "@/lib/api/errors";
@@ -109,6 +110,7 @@ export function ChapterDetail({ id }: { id: string }) {
               </Link>
             </Button>
           )}
+          <VisualizerForButton kind="chapter" id={c.id} name={c.title} />
           <Button variant="ghost" onClick={() => setDeleting(true)}>
             <Trash2 aria-hidden /> Delete
           </Button>

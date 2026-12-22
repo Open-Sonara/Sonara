@@ -17,6 +17,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { closeViz, useVizPlayer } from "@/lib/viz-app/player";
+import { LightsSwitch } from "../lights-switch";
+import { OpenElsewhere } from "../open-elsewhere";
 import { VizChip } from "./viz-chip";
 import { VizAdjust } from "./viz-adjust";
 import { stepPreset, useVizKeys, useVizLyrics } from "./viz-controls";
@@ -65,6 +67,8 @@ export function VizImmersive() {
   const [panel, setPanel] = useState<"queue" | "info" | null>(null);
   const [strip, setStrip] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [elsewhere, setElsewhere] = useState(false);
+  const [lights, setLights] = useState(false);
   const [awake, setAwake] = useState(true);
   const controls = useRef<HTMLDivElement>(null);
   const topBar = useRef<HTMLDivElement>(null);
@@ -100,7 +104,7 @@ export function VizImmersive() {
     [leave],
   );
 
-  const held = panel !== null || strip || menu;
+  const held = panel !== null || strip || menu || elsewhere || lights;
   const later = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
@@ -251,7 +255,8 @@ export function VizImmersive() {
                       <VizAdjust />
                     </PopoverContent>
                   </Popover>
-                  {/* U5's "Open on another screen" and "Lights" go here, beside the view's. */}
+                  <OpenElsewhere place="immersive" onOpenChange={setElsewhere} />
+                  <LightsSwitch place="immersive" onOpenChange={setLights} />
                   <PlayerButton label="About this picture" tooltip="About this picture (I)" pressed={panel === "info"} onClick={() => setPanel((p) => (p === "info" ? null : "info"))} size="md" className={iconButton} testId="viz-immersive-info">
                     <Info className="size-4" aria-hidden />
                   </PlayerButton>

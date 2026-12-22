@@ -11,6 +11,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { cn } from "@/lib/utils";
 import { activeVizPage, canOpenVizPage, canUseVisualizer, visibleVizPages, VIZ_SETTINGS, type VizPage, vizBuilt } from "@/lib/viz-app/nav";
 import { useVizCapabilities, useVizSettings, vizIsOn } from "@/lib/viz-app/use-visualizer";
@@ -67,6 +68,8 @@ function Content({ children }: { children: ReactNode }) {
   const on = vizIsOn(settings.data);
   const capabilities = useVizCapabilities(on === true);
   if (page?.key === "settings" && vizBuilt("settings")) return children;
+  // Administrators set lights up while the Visualizer or the lights are off (the server allows it); the page says what's off.
+  if (page?.key === "lights" && vizBuilt("lights") && hasPermission(user, "system.manage")) return children;
   if (settings.isPending)
     return (
       <LoadingRegion label="Loading the visualizer">
@@ -75,7 +78,7 @@ function Content({ children }: { children: ReactNode }) {
     );
   if (!settings.data) return <ErrorState error={settings.error} title="Couldn’t load the visualizer" onRetry={() => void settings.refetch()} />;
   if (!on) return <VisualizerOff by={settings.data.server_enabled ? "person" : "server"} />;
-  if (page && vizBuilt(page.key) && !(page.part && capabilities.isPending) && !canOpenVizPage(user, page.key, capabilities.data)) return <VisualizerAccessNeeded page />;
+  if (page && vizBuilt(page.key) && !(page.part && capabilities.isPending) && !canOpenVizPage(user, page.key, capabilities.data)) return <VisualizerAccessNeeded page lights={page.key === "lights"} />;
   return children;
 }
 

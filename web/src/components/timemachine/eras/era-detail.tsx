@@ -11,6 +11,7 @@ import { ArrowLeft, Check, Eye, EyeOff, GitCompareArrows, MoreHorizontal, Pencil
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { dropdownKit } from "@/components/library/menu-kit";
 import { ShareButton } from "@/components/timemachine/sharing/share-dialog";
 import { LinkedMemories } from "@/components/timemachine/story/linked-memories";
 import { PeriodSoundtrack } from "@/components/timemachine/story/period-soundtrack";
@@ -21,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
+import { useVisualizerFor } from "@/components/visualizer/neighbors/visualizer-for";
 import { isApiError } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled } from "@/lib/timemachine/api";
 import { ERA_STATUS_LABELS, eraKeys, erasApi, eraSpan, localToday } from "@/lib/timemachine/eras";
@@ -63,6 +65,7 @@ export function EraDetail({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const viz = useVisualizerFor("era", era.data?.id, era.data?.title ?? "");
   if (era.isPending) {
     return (
       <div className="grid gap-4">
@@ -127,6 +130,7 @@ export function EraDetail({ id }: { id: string }) {
                 <DropdownMenuItem onSelect={() => setSplitting(true)} disabled={e.start_day === e.end_day}>
                   <Scissors aria-hidden /> Split
                 </DropdownMenuItem>
+                {viz.menuItem(dropdownKit)}
                 {e.status === "hidden" ? (
                   <DropdownMenuItem onSelect={() => update.mutate({ id: e.id, changes: { status: "accepted" } })}>
                     <Eye aria-hidden /> Show again
@@ -166,6 +170,7 @@ export function EraDetail({ id }: { id: string }) {
       <PeriodSoundtrack period={e.spec} name={e.title} mixId={soundtrack} onMixId={setSoundtrack} />
       <RecommendationsPanel period={e.spec} name={e.title} />
       <LinkedMemories refKind="era" refId={e.id} />
+      {viz.dialog}
       {editing && <EraFormDialog open={editing} onOpenChange={setEditing} era={e} today={today} />}
       {splitting && <SplitEraDialog era={e} open={splitting} onOpenChange={setSplitting} />}
       <ConfirmDialog

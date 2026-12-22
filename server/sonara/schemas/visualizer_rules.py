@@ -153,7 +153,7 @@ class VisualizerPickSkipped(Schema):
     """What would have been shown. ``by``: which step chose it. ``reason``: ``missing``, ``category``, ``strong``, or
     ``empty`` (nothing of a collection can be shown here)."""
 
-    by: Literal["rule", "placed", "rotation", "device", "start", "theme"]
+    by: Literal["rule", "blend", "placed", "rotation", "device", "start", "theme"]
     reason: Reason
     name: str | None
     ref: str | None
@@ -161,18 +161,18 @@ class VisualizerPickSkipped(Schema):
 
 
 class VisualizerPick(Schema):
-    """What shows now: a ``preset`` or a ``collection``, one of them. ``by`` says where it comes from, ``reason`` the same for
-    a person. ``rule``: the one that fits, also when it only changes colors or strength. ``palette``, ``intensity``,
+    """What shows now: a ``preset`` or a ``collection``, one of them. ``by`` says where it comes from (``blend``: the look the
+    Blend it's played from shares), ``reason`` the same for a person. ``rule``: the one that fits, also when it only changes colors or strength. ``palette``, ``intensity``,
     ``brightness``: instead of your settings while this plays (null: your settings). ``mode`` ``video``: the music video when
     the song has one, else what is chosen here."""
 
     preset: VisualizerPresetBrief | None
     collection: VisualizerPickCollection | None
-    by: Literal["rule", "placed", "rotation", "device", "start", "theme", "last", "default"]
+    by: Literal["rule", "blend", "placed", "rotation", "device", "start", "theme", "last", "default"]
     reason: str
     rule: VisualizerPickRule | None
     palette: VisualizerPickPalette | None
-    palette_from: Literal["rule", "theme"] | None
+    palette_from: Literal["rule", "blend", "theme"] | None
     intensity: float | None
     brightness: float | None
     mode: Literal["video", "ambient"] | None

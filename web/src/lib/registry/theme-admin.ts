@@ -17,6 +17,8 @@ export const PART_LABELS: Record<ThemeComponentPart, string> = {
   icons: "Icons",
 };
 
+/** Phase 44: what a theme gives the visualizer is said in a sentence of its own (`components/visualizer/theme`). */
+const OWN_LINE = new Set(["visualizer_preset", "visualizer_palette", "visualizer_transition"]);
 /** Fields whose value says it all ("mirrored", "pill"); the rest are shown as "field value". */
 const PRIMARY = new Set(["style", "shape", "layout"]);
 const FIELD_LABELS: Record<string, string> = {
@@ -59,7 +61,7 @@ export function componentsSummary(components: Partial<ThemeComponents> | undefin
   for (const part of Object.keys(PART_LABELS) as ThemeComponentPart[]) {
     const mine = (components[part] ?? {}) as Record<string, unknown>;
     const base = (defaults[part] ?? {}) as Record<string, unknown>;
-    const changed = Object.keys(mine).filter((k) => JSON.stringify(mine[k]) !== JSON.stringify(base[k]));
+    const changed = Object.keys(mine).filter((k) => !OWN_LINE.has(k) && JSON.stringify(mine[k]) !== JSON.stringify(base[k]));
     if (changed.length === 0) continue;
     // The main choice first (style, shape or layout), then the rest in the theme's order.
     changed.sort((a, b) => Number(PRIMARY.has(b)) - Number(PRIMARY.has(a)));

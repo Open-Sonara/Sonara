@@ -27,6 +27,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   // your invitations, where you decide: you aren't in that Blend yet.
   if (n.category === "blend" && n.data?.event === "invitation") return id("blend_id") ? `/blends/invitations?blend=${id("blend_id")}` : "/blends/invitations";
   if (n.category === "blend") return id("blend_id") ? `/blends/${id("blend_id")}` : "/blends";
+  // Phase 44: a light that follows the music was paused after failing (to administrators): its page.
+  if (n.data?.kind === "visualizer_light") return id("light_id") ? `/visualizer/lights/devices/${id("light_id")}` : "/visualizer/lights#devices";
   // Phase 43: an account at ListenBrainz or Last.fm that has to be connected again.
   if (n.category === "scrobbling") return "/settings/integrations/scrobbling";
   // Phase 43: Sonara Insights notifications (category `insights`, `data.event` says which) open the page they're about.

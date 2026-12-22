@@ -19,6 +19,7 @@ import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { appliedLink, templateKindLabel } from "@/lib/templates/templates";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
+import { ThemeVisualizer } from "@/components/visualizer/theme/theme-visualizer";
 import { cn } from "@/lib/utils";
 import { SONARA_COLORS, swatchColors, themeModesLabel, type ColorMode } from "@/lib/theme/themes";
 import { SettingsSection } from "./settings-section";
@@ -209,6 +210,7 @@ export function ThemesSection() {
             })}
           </div>
           {items.length === 0 && <p className="text-sm text-muted-foreground">No other themes are installed. Administrators add them in Settings → Themes.</p>}
+          {selectedTheme && <ThemeVisualizer nowPlaying={selectedTheme.components?.now_playing} mine />}
           {selectedTheme && <ThemeSuggestions key={selectedTheme.id} theme={selectedTheme} />}
         </>
       )}

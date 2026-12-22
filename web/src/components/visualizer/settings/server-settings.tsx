@@ -4,6 +4,7 @@
  * Sonara Visualizer (Phase 44): Settings → Visualizer in the server's section: the `visualizer` settings group (administrators).
  * What it offers and in which words: `lib/viz-app/settings.ts`. Settings of parts that aren't built are left out.
  */
+import Link from "next/link";
 import { NumberInput } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -77,6 +78,15 @@ export function VisualizerServerSettingsPage() {
                 {group.settings.map((s) => (
                   <Setting key={s.key} setting={s} value={value} error={errors[s.key]} onChange={set} />
                 ))}
+                {group.id === "lights" && vizBuilt("lights") && (
+                  <p className="text-sm text-muted-foreground">
+                    The lights themselves are added, checked and given to people on{" "}
+                    <Link href="/visualizer/lights#devices" className="font-medium text-foreground underline underline-offset-4">
+                      the Lights page
+                    </Link>
+                    .
+                  </p>
+                )}
               </div>
             </SettingsSection>
           ))}

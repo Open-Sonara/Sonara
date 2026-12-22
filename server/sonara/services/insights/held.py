@@ -121,6 +121,7 @@ TABLES: dict[str, Held] = {h.table: h for h in (
     _h("visualizer_timelines", THEIRS, "visualizer.timelines"),
     _h("visualizer_images", THEIRS, "visualizer.pictures", leave=("sha256",)),
     _h("visualizer_device_settings", THEIRS, "visualizer.devices"),
+    _h("visualizer_blend_theme_offs", THEIRS, "visualizer.blend_looks_off"),
     _h("visualizer_usage", NOTHING, "visualizer.usage"),
     # --- music ---
     _h("favorites", THEIRS, "favorites"),
@@ -272,7 +273,7 @@ SECTIONS: dict[str, str] = {
     "downloads": "The music you asked Sonara to get, and what became of it.",
     "equalizer": "Your equalizer presets and the settings of single songs.",
     "visualizer": "Your visualizer presets, collections, rules and timelines, which pictures you uploaded (by id), what you marked, "
-                  "the settings per device, and how often you used which preset if you turned that on.",
+                  "the settings per device, the Blends whose shared look you turned off, and how often you used which preset if you turned that on.",
     "watch": "Artists you follow, what you monitor, reminders, calendar feeds and the history of it.",
     "time_machine": "Memories, life chapters, listening eras, images (by id), shares and soundtracks.",
     "blends": "The Blends you are in: what you share there, votes, notes, suggestions and your taste as it's stored.",

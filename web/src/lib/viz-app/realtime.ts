@@ -41,6 +41,11 @@ function changed(payload: Record<string, unknown>): readonly Key[] {
       return [vizKeys.rules, ...PICKS];
     case "timelines":
       return [vizKeys.timelines, ...PICKS];
+    // Lights went on or off, or an administrator changed one; an overlay was made, changed or taken back.
+    case "lights":
+      return [vizKeys.lights];
+    case "overlays":
+      return [vizKeys.overlays, vizKeys.sessions];
     default:
       return [];
   }

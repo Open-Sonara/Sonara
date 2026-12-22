@@ -11,6 +11,7 @@ import { useDeviceWords } from "@/lib/desktop/use-device-words";
 import type { Device, DeviceType } from "@/lib/api/types";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
+import { FollowingNow } from "@/components/visualizer/displays/following-now";
 import { useConnectStore } from "@/stores/connect-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { transferPlayback } from "./connect-bridge";
@@ -168,6 +169,7 @@ export function DevicePanel({ onDone }: { onDone: () => void }) {
       {others.some((d) => !d.online) && (
         <p className="px-2 text-xs text-muted-foreground">Offline devices can’t play until Sonara is open on them.</p>
       )}
+      <FollowingNow onDone={onDone} />
       <Link
         href="/settings/devices"
         onClick={onDone}

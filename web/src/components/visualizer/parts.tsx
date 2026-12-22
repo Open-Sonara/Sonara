@@ -53,7 +53,8 @@ export function VisualizerOff({ by }: { by: "server" | "person" }) {
 }
 
 /** Instead of the center for people without `library.stream`, or of a page they may not open. */
-export function VisualizerAccessNeeded({ page = false }: { page?: boolean }) {
+export function VisualizerAccessNeeded({ page = false, lights = false }: { page?: boolean; lights?: boolean }) {
+  if (lights) return <EmptyState icon={Lock} title="No light is open to you" description="An administrator adds the lights of this server and says who may use them." />;
   return (
     <EmptyState
       icon={Lock}

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { VisualizerForButton } from "@/components/visualizer/neighbors/visualizer-for";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SelectField } from "@/components/ui/fields";
@@ -303,6 +304,7 @@ export function CollectionDetail({ id }: { id: UUID }) {
           <Button variant="outline" onClick={() => pin.mutate()} disabled={pin.isPending} data-testid="collection-pin">
             <Pin aria-hidden /> Pin
           </Button>
+          <VisualizerForButton kind="collection" id={collection.id} name={collection.name} />
           {manage && !archived && (
             <Button variant="outline" onClick={() => act.mutate("archive")} disabled={act.isPending} data-testid="collection-archive">
               <Archive aria-hidden /> Archive

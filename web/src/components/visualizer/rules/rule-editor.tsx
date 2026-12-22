@@ -149,7 +149,10 @@ function Body({ draft, fields, onClose }: { draft: RuleDraft; fields: RuleFields
 type Shows = "preset" | "collection" | "settings";
 const KEEP = "keep";
 
-function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: RuleAction) => void }) {
+/** "Then": also the editor of a playlist's, Collection's, Blend's, era's or chapter's own rule (U5's "Visualizer for this …"). */
+/** What a rule does. `shared`: what a Blend shares with everybody in it: only presets and collections shared with the server,
+ * and colors; how strong it is and the music video stay each person's own, so those aren't offered. */
+export function ActionEditor({ action, onChange, shared = false }: { action: RuleAction; onChange: (a: RuleAction) => void; shared?: boolean }) {
   const id = useId();
   const gallery = useGallery();
   const collections = useCollections();
@@ -157,7 +160,7 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
   const shows: Shows = action.preset ? "preset" : action.collection !== undefined && action.collection !== null ? "collection" : "settings";
   const [mode, setMode] = useState<Shows>(shows);
   const preset = findPreset(gallery.data?.items ?? [], action.preset ?? null);
-  const collectionList = (collections.data?.pages ?? []).flatMap((p) => p.items);
+  const collectionList = (collections.data?.pages ?? []).flatMap((p) => p.items).filter((c) => !shared || c.visibility === "server");
   const set = (changes: Partial<RuleAction>) => onChange({ ...action, ...changes });
   const choose = (next: Shows) => {
     setMode(next);
@@ -189,7 +192,7 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
           <div className="flex flex-wrap items-center gap-3">
             <RadioGroupItem value="collection" id={`${id}-collection`} disabled={!collectionList.length} />
             <label htmlFor={`${id}-collection`} className="text-sm">
-              A collection{!collectionList.length && collections.isSuccess ? " (you have none yet)" : ""}
+              A collection{!collectionList.length && collections.isSuccess ? (shared ? " (none shared yet)" : " (you have none yet)") : ""}
             </label>
             {mode === "collection" && collectionList.length > 0 && (
               <SelectField
@@ -207,7 +210,7 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
           <div className="flex items-center gap-3">
             <RadioGroupItem value="settings" id={`${id}-settings`} />
             <label htmlFor={`${id}-settings`} className="text-sm">
-              What it would show anyway, changed only as below
+              {shared ? "What each person would show anyway, with the colors below" : "What it would show anyway, changed only as below"}
             </label>
           </div>
         </RadioGroup>
@@ -223,7 +226,7 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
             aria-describedby={undefined}
             value={action.palette ?? KEEP}
             onValueChange={(v) => set(v === KEEP ? { palette: null, colors: undefined } : { palette: v as PaletteSourceName, ...(v === "custom" && colors.length < 2 ? { colors: ["#7c5cff", "#22d3ee"] } : {}) })}
-            options={[{ value: KEEP, label: "As in your settings" }, ...PALETTES.map((p) => ({ value: p, label: PALETTE_WORDS[p] }))]}
+            options={[{ value: KEEP, label: shared ? "As in each person’s settings" : "As in your settings" }, ...PALETTES.map((p) => ({ value: p, label: PALETTE_WORDS[p] }))]}
           />
           {action.palette === "custom" && (
             <div className="flex flex-wrap items-center gap-2">
@@ -246,25 +249,27 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
             </div>
           )}
         </div>
-        <div className="grid content-start gap-1.5">
-          <label htmlFor={`${id}-mode`} className="text-sm font-medium">
-            Music video
-          </label>
-          <SelectField
-            id={`${id}-mode`}
-            aria-invalid={undefined}
-            aria-describedby={undefined}
-            value={action.mode ?? KEEP}
-            onValueChange={(v) => set({ mode: v === KEEP ? null : (v as "video" | "ambient") })}
-            options={[
-              { value: KEEP, label: "As in your settings" },
-              { value: "video", label: "Show the video when the song has one" },
-              { value: "ambient", label: "Show the picture quietly behind everything" },
-            ]}
-          />
-        </div>
-        <Amount label="Strength" help="How strongly it reacts to the music." value={action.intensity ?? null} min={0} onChange={(v) => set({ intensity: v })} />
-        <Amount label="Brightness" help="Never brighter than your settings allow." value={action.brightness ?? null} min={0.1} onChange={(v) => set({ brightness: v })} />
+        {!shared && (
+          <div className="grid content-start gap-1.5">
+            <label htmlFor={`${id}-mode`} className="text-sm font-medium">
+              Music video
+            </label>
+            <SelectField
+              id={`${id}-mode`}
+              aria-invalid={undefined}
+              aria-describedby={undefined}
+              value={action.mode ?? KEEP}
+              onValueChange={(v) => set({ mode: v === KEEP ? null : (v as "video" | "ambient") })}
+              options={[
+                { value: KEEP, label: "As in your settings" },
+                { value: "video", label: "Show the video when the song has one" },
+                { value: "ambient", label: "Show the picture quietly behind everything" },
+              ]}
+            />
+          </div>
+        )}
+        {!shared && <Amount label="Strength" help="How strongly it reacts to the music." value={action.intensity ?? null} min={0} onChange={(v) => set({ intensity: v })} />}
+        {!shared && <Amount label="Brightness" help="Never brighter than your settings allow." value={action.brightness ?? null} min={0.1} onChange={(v) => set({ brightness: v })} />}
       </div>
       <PresetPicker open={picking} onOpenChange={setPicking} title="Choose a preset" multiple={false} onPick={([ref]) => ref && set({ preset: ref, collection: null })} />
     </div>
