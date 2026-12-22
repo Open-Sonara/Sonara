@@ -4,7 +4,7 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  timelines: false,
+  timelines: true,
   /** Pictures and clips from the visualizer view. */
-  capture: false,
+  capture: true,
 };

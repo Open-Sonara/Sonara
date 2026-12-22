@@ -25,6 +25,10 @@ Always load it with `import()`. Nothing of it may be in a page's first download,
 
 `imports.test.ts` checks what can be checked of this: allowed imports, no loops outside `ticker.ts`, no network, no `eval`.
 
+## In the player
+
+The website shows the engine through one session per page (`lib/viz-app/session.ts`, loaded by `loadVizSession()` the first time somebody opens a picture): one stage that moves between the full-screen player's view, immersive, ambient, a preview on another page and the settings' test without starting again, one hub for the page (`pageHub()`, lent to the live link), the preset chosen by the person, the server's pick, a collection or the device's order, and the person's and the device's settings. `lib/viz-app/player.ts` is the light part every page may import (`openViz`, `closeViz`, `chooseVizPreset`, the store with what shows and what it rests on); `<VizSurface place="preview" />` shows the player's picture on a page. The player's preset controls offer only `stage.controls` (fewer on the simpler scene without WebGL 2, none on the lightweight picture). `e2e/visualizer-player.spec.ts` proves playback first with real audio: Ultra, a preset whose shader doesn't compile, a lost graphics context and a two-second stall of the main thread while songs go on gapless and with a crossfade.
+
 ## Folders
 
 | Folder | |
