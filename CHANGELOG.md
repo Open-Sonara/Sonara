@@ -35,6 +35,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ### Changed
 - `GET /tracks/{id}/waveform` and `GET /tracks/{id}/analysis` say how much of a song was analyzed (`covers_ms`); `duration_ms` is the length of the whole song.
+- **CI:** the server tests run in six parts at once instead of four (one of four ran for 40 minutes and its machine ended it). Every minute each part notes the machine's free memory and disk, and warns on the run when either runs low. Test clients that sign somebody in by hand end with their test; each kept its test's whole app in memory.
 
 ### Fixed
 - **Merging two copies of a song keeps its own equalizer setting.** It was lost with the copy that went.
@@ -43,6 +44,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - **While a private session runs,** playback events to modules and the event stream carry nothing about the music; a hidden playlist isn't named in now-playing events.
 - **The gateway's access log** no longer contains widget tokens from addresses or overlay tokens from headers.
 - **Module visualizers on iPhone and iPad say why they don't react** instead of waiting forever.
+- **A song started from its beginning is reported as heard from the start.** Play reports said it began a few milliseconds in (more on a busy device), because the player reads the position when the browser says it's playing, a moment after the sound began.
 
 ## [1.15.1] - 2026-12-19
 

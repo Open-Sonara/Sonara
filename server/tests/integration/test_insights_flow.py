@@ -5,6 +5,7 @@ somebody's listening (nothing), limits, trying again, test runs and no loops."""
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -225,7 +226,10 @@ def test_the_next_steps_have_the_numbers_and_the_runs_record_has_none(
     seen = json.dumps(admin.get(f"{FLOW}/executions/{found['']['id']}").json()["steps"])
     stored = db.scalars(select(FlowStep).where(FlowStep.execution_id == uuid.UUID(found[""]["id"]))).all()
     for text in (seen, json.dumps([[s.output, s.state_data] for s in stored])):
-        assert "pleasures" not in text and "25000" not in text and '"plays' not in text
+        # 25000 as a number of its own, not the microseconds of a time (".125000")
+        assert (
+            "pleasures" not in text and not re.search(r"(?<![\d.])25000(?!\d)", text) and '"plays' not in text
+        )
 
 
 def test_only_ones_own_reports(

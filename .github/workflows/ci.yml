@@ -36,13 +36,13 @@ jobs:
   server:
     name: Server (${{ matrix.part == 1 && 'lint, types, ' || '' }}tests, part ${{ matrix.part }})
     runs-on: *runner
-    # The tests run in four parts, each on its own machine (SONARA_TEST_PART, tests/conftest.py): as one pytest
-    # session they ran for over 80 minutes, and GitHub's runner was lost twice before they ended. Part 1 also runs
-    # lint and types.
+    # The tests run in six parts, each on its own machine (SONARA_TEST_PART, tests/conftest.py): as one pytest
+    # session they ran for over 80 minutes, and GitHub's runner was lost twice before they ended; in four parts, the
+    # longest ran for 40 and its machine ended it. Part 1 also runs lint and types.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: server
@@ -72,19 +72,36 @@ jobs:
       - run: uv run mypy sonara
         if: matrix.part == 1
       # -v names each test as it starts, so a test that never ends is the last line of pytest.log; faulthandler
-      # prints the stack of every thread when one test runs for 15 minutes; the step stops after 75.
+      # prints the stack of every thread when one test runs for 15 minutes; the step stops after 75. Every minute
+      # the machine's free memory and disk go to resources.log, and the first time either runs low, to a warning
+      # on the run with the test that was running: GitHub ends a job whose machine runs out without saying so.
       - name: Tests
         timeout-minutes: 75
         shell: bash
         env:
           SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:${{ job.services.postgres.ports['5432'] }}/sonara_test
-          SONARA_TEST_PART: ${{ matrix.part }}/4
-        run: >-
-          uv run pytest -v -o faulthandler_timeout=900 --cov=sonara --cov-report=term --cov-report=xml
-          --junitxml=pytest-results.xml 2>&1 | tee pytest.log
+          SONARA_TEST_PART: ${{ matrix.part }}/6
+        run: |
+          (
+            warned=""
+            while sleep 60; do
+              memory=$(awk '/^MemAvailable:/ {a = $2} /^MemFree:/ {f = $2} END {print int((a ? a : f) / 1024)}' /proc/meminfo)
+              disk=$(df -m --output=avail . | tail -1 | tr -d ' ')
+              running=$(tail -n 1 pytest.log 2>/dev/null | cut -c1-200 || true)
+              echo "$(date -u +%H:%M:%S) memory ${memory} MB, disk ${disk} MB free: ${running}" >> resources.log
+              if [ -z "$warned" ] && { [ "$memory" -lt 1500 ] || [ "$disk" -lt 2000 ]; }; then
+                echo "::warning title=The machine is running out (part ${{ matrix.part }})::${memory} MB of memory and ${disk} MB of disk free, during ${running}"
+                warned=1
+              fi
+            done
+          ) &
+          watcher=$!
+          trap 'kill $watcher 2>/dev/null' EXIT
+          uv run pytest -v -o faulthandler_timeout=900 --cov=sonara --cov-report=term --cov-report=xml \
+            --junitxml=pytest-results.xml 2>&1 | tee pytest.log
       # Failed tests as annotations on the run, so they can be read without opening the log.
       - name: Name the failed tests
-        if: failure() && hashFiles('server/pytest-results.xml') != ''
+        if: (failure() || cancelled()) && hashFiles('server/pytest-results.xml') != ''
         run: |
           python3 - <<'EOF'
           import xml.etree.ElementTree as ET
@@ -110,14 +127,19 @@ jobs:
                   detail = (problem.get("message") or "") + chr(10) + (problem.text or "")
                   print(f"::error title={title(name)}::{clean(detail[-3000:], 3000)}")
           EOF
-      # The tests stopped before pytest wrote its report (the step's time ran out): the end of the log, as an
-      # annotation, names the test that was running and shows faulthandler's stacks.
+      # The tests stopped before pytest wrote its report (the step's time ran out, or the machine was ending the
+      # job): the end of the log, as an annotation, names the test that was running and shows faulthandler's
+      # stacks, after the last few minutes of resources.log.
       - name: Name the test that didn't end
-        if: failure() && hashFiles('server/pytest-results.xml') == '' && hashFiles('server/pytest.log') != ''
+        if: (failure() || cancelled()) && hashFiles('server/pytest-results.xml') == '' && hashFiles('server/pytest.log') != ''
         run: |
           python3 - <<'EOF'
+          import os
+
           lines = open("pytest.log", encoding="utf-8", errors="replace").read().splitlines()
-          tail = chr(10).join(lines[-80:])[-6000:]
+          tail = chr(10).join(lines[-80:])[-5000:]
+          if os.path.exists("resources.log"):
+              tail = chr(10).join(open("resources.log", encoding="utf-8").read().splitlines()[-5:])[-1000:] + chr(10) + tail
           tail = tail.replace("%", "%25").replace(chr(13), "%0D").replace(chr(10), "%0A")
           print(f"::error title=The tests didn't end (part ${{ matrix.part }})::{tail}")
           EOF
