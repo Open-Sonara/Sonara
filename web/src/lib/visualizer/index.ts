@@ -17,7 +17,7 @@ export { createFollowClock, createRemoteSource, type Playback } from "./analysis
 export { createStage, NO_MEDIA, Stage, type ShowOptions, type ShowResult, type StageEnv, type StageOptions, type StageState, type StageStats, type StageStatus } from "./render/stage";
 export { capabilities, suggestedProfile, type Capabilities } from "./render/capabilities";
 export { PROFILE_LIST, PROFILES, QUALITY_LIMITS, qualityOf, type ProfileId, type QualitySettings } from "./render/quality";
-export { cleanSafety, DEFAULT_SAFETY, type SafetySettings } from "./render/safety";
+export { cleanSafety, DEFAULT_SAFETY, type SafetySettings } from "./render/safety-settings";
 export { captureSize, MAX_CAPTURE, type CaptureOptions } from "./render/capture";
 export { Watchdog } from "./render/watchdog";
 export { windowTicker } from "./render/ticker";
