@@ -25,6 +25,7 @@ import contextlib
 import hashlib
 import io
 import os
+import threading
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timedelta
@@ -35,7 +36,7 @@ from PIL import Image, ImageOps
 from sqlalchemy import Text, cast, event, func, or_, select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.errors import Conflict, NotFound, RateLimited, ValidationFailed
 from sonara.core.paths import safe_join
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
@@ -49,6 +50,7 @@ __all__ = [
     "EDGES",
     "MAX_BYTES",
     "MORE_PREVIEWS",
+    "Made",
     "copy_to",
     "delete",
     "file_path",
@@ -74,6 +76,11 @@ SEEN_EVERY = timedelta(hours=12)  # how often a used one is noted again: not a w
 MIME = "image/webp"
 # What one becomes in a file when all of them together are too large for it, step by step
 _SMALLER = ((2048, 85), (1536, 85), (1280, 82), (1024, 80), (768, 80), (512, 78), (384, 70), (256, 60))
+# Making pictures smaller is work for the processor: two exports at once do it, others wait a little or come back later
+_SHRINKING = threading.BoundedSemaphore(2)
+_SHRINK_WAIT = 20.0  # seconds
+# Pictures of one export already made smaller: (picture, longest side) → bytes
+Made = dict[tuple[uuid.UUID, int], bytes]
 _NAMED = "asset:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
 
 Users = Callable[[Session, Collection[uuid.UUID]], Iterable[uuid.UUID]]
@@ -299,24 +306,25 @@ def _rows(db: Session, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Visualizer
     return {r.id: r for r in db.scalars(select(VisualizerImage).where(in_values(VisualizerImage.id, ids)))}
 
 
-def put_in(db: Session, document: Mapping[str, Any], *, most: int | None = None) -> dict[str, Any]:
+def put_in(
+    db: Session, document: Mapping[str, Any], *, most: int | None = None, made: Made | None = None
+) -> dict[str, Any]:
     """A copy of a stored document as a file: its pictures inside, made smaller when they are too large together (``most``
-    bytes, else what a file may hold). One whose file is gone is left out."""
+    bytes, else what a file may hold). One whose file is gone is left out, and so is any beyond what a file may carry.
+    ``made``: what this export made smaller already, for documents that name the same pictures. RateLimited when other
+    exports keep the server busy."""
+    limits = catalog.catalog().limits
     ids = sorted(documents.asset_ids(document), key=str)
     if not ids:
         return dict(document)
     rows, found = _rows(db, ids), {}
-    for ident in ids:
+    for ident in ids[: limits["assets"]]:
         with contextlib.suppress(OSError):
             if ident in rows:
                 found[ident] = file_path(rows[ident]).read_bytes()
-    most = most or catalog.catalog().limits["asset_bytes"]
+    most = most or limits["asset_bytes"]
     if sum(map(len, found.values())) > most:
-        opened = {i: _open(data, "document") for i, data in found.items()}
-        for edge, quality in _SMALLER:
-            found = {i: _webp(image, edge, quality)[0] for i, image in opened.items()}
-            if sum(map(len, found.values())) <= most:
-                break
+        found = _smaller(found, most, {} if made is None else made)
     named: dict[str, str | None] = {str(i): None for i in ids}
     named |= {str(i): f"picture-{n}" for n, i in enumerate(found, 1)}
     copy = documents.replace_assets(document, named)
@@ -325,6 +333,43 @@ def put_in(db: Session, document: Mapping[str, Any], *, most: int | None = None)
     if not copy["assets"]:
         copy.pop("assets")
     return copy
+
+
+def _smaller(found: Mapping[uuid.UUID, bytes], most: int, made: Made) -> dict[uuid.UUID, bytes]:
+    """The pictures made smaller step by step until together they fit into ``most`` bytes, or as small as the last step
+    makes them. A step that would still be far too large by its number of pixels isn't made, and each step starts from
+    the one before, so a picture is read once and never made large again."""
+    if not _SHRINKING.acquire(timeout=_SHRINK_WAIT):
+        raise RateLimited(30, message="Other exports keep the server busy right now. Try again in a moment.")
+    try:
+        sides = {i: max(_size(data)) for i, data in found.items()}
+        opened: dict[uuid.UUID, Image.Image] = {}
+        out: dict[uuid.UUID, bytes] = dict(found)
+        for n, (edge, quality) in enumerate(_SMALLER):
+            # Bytes go roughly with pixels: a step still twice too large by that measure is left out.
+            guess = sum(len(data) * min(1.0, edge / max(1, sides[i])) ** 2 for i, data in found.items())
+            if guess > 2 * most and n < len(_SMALLER) - 1:
+                continue
+            out = {}
+            for i, data in found.items():
+                if (i, edge) not in made:
+                    image = opened.get(i) or opened.setdefault(i, _open(data, "document"))
+                    image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+                    buffer = io.BytesIO()
+                    image.save(buffer, "WEBP", quality=quality, method=4)
+                    made[(i, edge)] = buffer.getvalue()
+                out[i] = made[(i, edge)]
+            if sum(map(len, out.values())) <= most:
+                break
+        return out
+    finally:
+        _SHRINKING.release()
+
+
+def _size(data: bytes) -> tuple[int, int]:
+    """Width and height from the header alone (the server wrote these files itself)."""
+    with Image.open(io.BytesIO(data)) as probe:
+        return probe.size
 
 
 def copy_to(db: Session, user: User, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
