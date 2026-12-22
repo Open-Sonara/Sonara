@@ -694,6 +694,17 @@
           "animatable": true
         },
         {
+          "key": "parallax",
+          "label": "Depth behind the cover",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Moves a little as the pointer moves or the view wanders, less than a cover that floats in front"
+        },
+        {
           "key": "zoom",
           "label": "Enlarged",
           "type": "number",
@@ -5072,6 +5083,17 @@
           "max": 1,
           "step": 0.01,
           "animatable": true
+        },
+        {
+          "key": "parallax",
+          "label": "Floats in front",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Moves more than what’s behind it as the pointer moves or the view wanders: depth"
         },
         {
           "key": "pieces",

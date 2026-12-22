@@ -125,6 +125,7 @@ Layers that show text and covers build on `layers/shared/`:
 | `cover.ts` | Covers as textures shared per context, soft copies, `exposure` so light and dark covers end up equally bright, `CoverTurn` for changes |
 | `fallback-cover.ts` | A calm picture for songs without a cover, always the same for the same song, without letters |
 | `plane.ts` | A flat thing in space seen by a camera in front of the picture (lyrics "in space") |
+| `parallax.ts` | `Viewpoint`: the pointer on the picture or a slow wander, the same for every layer at the same moment. The cover's `parallax` moves it against the viewpoint by `NEAR_SHIFT`, the blurred cover's by `FAR_SHIFT` (about a fifth), so the two show depth; reduced motion all but stops it |
 
 `ctx.wall` is real time, also while the picture stands still (text that comes and goes); `ctx.dt` stops. A stage at rest looks every 400 ms whether the position moved (a seek while paused) or a layer's `outdated()` says it shows something that isn't true any more (a clock), and draws once.
 ### Bars, lines and meters
