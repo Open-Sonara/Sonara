@@ -24,9 +24,11 @@ import { saveBlob } from "@/lib/insights/w5/save-file";
 import {
   captureFileName,
   CLIP_LENGTHS,
+  CLIP_QUALITIES,
   CLIP_RATES,
   CLIP_SIZES,
   clipBytes,
+  type ClipQuality,
   clipFormats,
   clipMemoryLimit,
   type Includes,
@@ -155,6 +157,7 @@ export function CaptureDialog({ open, onOpenChange, source, start = "picture" }:
   const [clipOwn, setClipOwn] = useState({ width: 1600, height: 900 });
   const [seconds, setSeconds] = useState<number>(10);
   const [fps, setFps] = useState<number>(30);
+  const [clipQuality, setClipQuality] = useState<ClipQuality>("standard");
   const [formatId, setFormatId] = useState(browser.formats[0]?.id ?? "");
   const [clipTransparent, setClipTransparent] = useState(false);
   const format = browser.formats.find((f) => f.id === formatId) ?? browser.formats[0] ?? null;
@@ -168,7 +171,7 @@ export function CaptureDialog({ open, onOpenChange, source, start = "picture" }:
     return clipSize === OWN ? ownSize(clipOwn.width - (clipOwn.width % 2), clipOwn.height - (clipOwn.height % 2), MAX_CLIP_SIDE) : (CLIP_SIZES.find((s) => s.id === clipSize) ?? null);
   })();
   const sizeOk = size && !("error" in size) ? size : null;
-  const bytes = sizeOk && part === "clip" ? clipBytes(sizeOk.width, sizeOk.height, fps, seconds) : 0;
+  const bytes = sizeOk && part === "clip" ? clipBytes(sizeOk.width, sizeOk.height, fps, seconds, clipQuality) : 0;
   const tooBig = part === "clip" && bytes > browser.memory;
   const drawing = now?.stage?.stats();
   const slowNow = part === "clip" && drawing && drawing.fps > 0 && drawing.fps < fps * 0.8;
@@ -201,6 +204,7 @@ export function CaptureDialog({ open, onOpenChange, source, start = "picture" }:
         const clip = await recordClip(current, {
           ...sizeOk,
           fps,
+          quality: clipQuality,
           seconds,
           format,
           transparent: clipTransparent && format.transparent,
@@ -274,9 +278,14 @@ export function CaptureDialog({ open, onOpenChange, source, start = "picture" }:
                       {(control) => <SelectField {...control} value={String(fps)} onValueChange={(v) => setFps(Number(v))} options={CLIP_RATES.map((r) => ({ value: String(r), label: String(r) }))} />}
                     </FormField>
                   </div>
-                  <FormField label="Format" hint="Only formats this browser really records.">
-                    {(control) => <SelectField {...control} value={format?.id ?? ""} onValueChange={setFormatId} options={browser.formats.map((f) => ({ value: f.id, label: f.label }))} />}
-                  </FormField>
+                  <div className="grid grid-cols-2 gap-3">
+                    <FormField label="Format" hint="Only formats this browser really records.">
+                      {(control) => <SelectField {...control} value={format?.id ?? ""} onValueChange={setFormatId} options={browser.formats.map((f) => ({ value: f.id, label: f.label }))} />}
+                    </FormField>
+                    <FormField label="Quality" hint="Higher keeps more detail and makes a larger file.">
+                      {(control) => <SelectField {...control} value={clipQuality} onValueChange={(v) => setClipQuality(v as ClipQuality)} options={CLIP_QUALITIES.map((q) => ({ value: q.id, label: q.label }))} />}
+                    </FormField>
+                  </div>
                   {anyAlpha && (
                     <Tick
                       checked={clipTransparent && Boolean(format?.transparent)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captureFileName, clipBytes, clipFormats, clipMemoryLimit, fitSize, isChromium, ownSize, recordedAs, screenSize, withoutFor } from "./formats";
+import { captureFileName, clipBitrate, clipBytes, clipFormats, clipMemoryLimit, fitSize, isChromium, ownSize, recordedAs, screenSize, withoutFor } from "./formats";
 
 describe("sizes", () => {
   it("takes the screen in real pixels, within 8K", () => {
@@ -54,6 +54,16 @@ describe("clip formats", () => {
     expect(clipMemoryLimit(1)).toBe(256 * 1024 * 1024);
     expect(clipMemoryLimit(undefined)).toBe(512 * 1024 * 1024);
     expect(clipBytes(3840, 2160, 60, 60)).toBeGreaterThan(clipBytes(1920, 1080, 30, 10));
+  });
+
+  it("lets the person trade detail for a smaller file", () => {
+    expect(clipBitrate(1920, 1080, 30)).toBe(clipBitrate(1920, 1080, 30, "standard"));
+    expect(clipBitrate(1920, 1080, 30, "high")).toBe(2 * clipBitrate(1920, 1080, 30));
+    expect(clipBitrate(1920, 1080, 30, "small")).toBeLessThan(clipBitrate(1920, 1080, 30));
+    expect(clipBytes(1920, 1080, 30, 10, "high")).toBeGreaterThan(clipBytes(1920, 1080, 30, 10));
+    // Within what encoders take.
+    expect(clipBitrate(320, 180, 24, "small")).toBe(1_000_000);
+    expect(clipBitrate(7680, 4320, 60, "high")).toBe(60_000_000);
   });
 });
 
