@@ -57,7 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 /** Pages that use the whole width of the main area instead of the reading column: the workflow editor's canvas. */
 export function isWidePage(pathname: string): boolean {
-  return /^\/flow\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pathname);
+  return /^\/flow\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pathname) || /^\/visualizer\/edit\/[^/]+$/.test(pathname);
 }
 
 function Shell({ children }: { children: ReactNode }) {

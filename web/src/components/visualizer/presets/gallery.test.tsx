@@ -258,6 +258,12 @@ describe("importing", () => {
     page();
     await screen.findByTestId("viz-presets");
     expect(screen.queryByTestId("viz-import-open")).toBeNull();
+    expect(screen.queryByTestId("viz-new-preset")).toBeNull();
+  });
+
+  it("offers a new preset in the editor to people who can add presets", async () => {
+    page();
+    expect(await screen.findByTestId("viz-new-preset")).toHaveAttribute("href", "/visualizer/edit/new");
   });
 });
 

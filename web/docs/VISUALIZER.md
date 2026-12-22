@@ -237,3 +237,12 @@ Pictures go to `visualizer-lab-out/` (not in git). `--software` draws on the pro
 
 
 Tests use strict stand-ins for the contexts (`render/testing.ts`): a NaN, a texture read while it's drawn into, or an object that is not freed fails them. `new StageBench()` is a stage on a clock the test moves.
+
+## The editor
+
+`/visualizer/edit/[ref]` (`new`, `new?from=<ref>`) is `components/visualizer/editor/`, its pure parts `lib/viz-app/editor/`. It writes no list of layers, effects or parameters of its own: the layer picker comes from `CATALOG`, the inspector from each layer's `ParamSpec`s (`group` makes a section, `advanced` folds it under "More settings", `animatable` adds "React to music"), effects from `EFFECTS`, the camera from `CAMERA_PARAMS`, nodes from `NODES`. A new layer with complete specs appears in the editor without a change there. The field for a spec goes by its `type`: numbers get a slider and a box, `color` a picker, `gradient` stops on a bar, `image` the person's pictures with an upload, `band` a range on a live spectrum, `code` the code editor.
+
+- The scene format (`scene/*`) is in the editor page's first download; the drawing (`render/*`) comes with `import()` when the preview starts, and the node canvas (`@xyflow/react`) when the Nodes tab opens.
+- The preview shows each change through `stage.show`, which runs `normalize` like everywhere else; a kept draft is normalized when it's brought back. The server checks the document again on save, and `lib/viz-app/editor/fields.ts` places its 422 field paths next to their fields.
+- Shader code of an imported preset, one from a template or a module, or one that isn't the person's is compiled only after "Run" (`codeWaits`). `planShader` gives the dialect, the declared values (`p1`…`p12`) and problems by the person's own line numbers.
+- Drafts stay in this browser (`lib/viz-app/editor/draft.ts`) until saved or discarded; a save carries the version it started from, and a 409 asks whether to keep the changes as a copy or take the saved one.
