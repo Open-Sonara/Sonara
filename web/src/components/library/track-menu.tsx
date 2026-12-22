@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AudioLines, AudioWaveform, Check, Clapperboard, Fingerprint, Disc3, EyeOff, GitBranch, Radio, Scissors, ScrollText, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, SlidersHorizontal, Star, Tags } from "lucide-react";
+import { AudioLines, AudioWaveform, ChartGantt, Check, Clapperboard, Fingerprint, Disc3, EyeOff, GitBranch, Radio, Scissors, ScrollText, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, SlidersHorizontal, Star, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { recognitionApi } from "@/lib/api/endpoints";
@@ -31,6 +31,7 @@ import { useSplitTrack } from "@/components/compilations/use-split-track";
 import { useCompilationOptions } from "@/components/compilations/use-compilation-options";
 import { StorageMenuItems } from "@/components/storage/storage-menu";
 import { StreamCacheMenuItem } from "@/components/offline/stream-cache";
+import { canMakeTimelines, newTimelineHref } from "@/lib/viz-app/timelines/links";
 
 /** Menu items: "New playlist…" plus the user’s own playlists. */
 export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payload: AddPayload; label?: string }) {
@@ -241,6 +242,11 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
       {canStream && (
         <kit.Item onSelect={() => openEq({ trackId: track.id, title: track.title })}>
           <SlidersHorizontal aria-hidden /> Equalizer for this song…
+        </kit.Item>
+      )}
+      {canMakeTimelines(user) && (
+        <kit.Item onSelect={() => router.push(newTimelineHref(track.id))}>
+          <ChartGantt aria-hidden /> Visualizer timeline…
         </kit.Item>
       )}
       <kit.Item onSelect={() => openMetadata({ kind: "identifiers", trackId: track.id, title: track.title })}>

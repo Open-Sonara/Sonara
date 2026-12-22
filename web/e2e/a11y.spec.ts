@@ -105,6 +105,22 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/visualizer/rules", "visualizer rules", async () => void (await expect(page.getByTestId("viz-rules").or(page.getByText("No rules yet"))).toBeVisible()));
           await visit("/visualizer/settings", "visualizer settings", async () => void (await expect(page.getByTestId("viz-flashing")).toBeVisible()));
+          // Phase 44 (U4): timelines, the list and the editor with a marker selected and the list of everything open
+          if (tracks.items[0]) {
+            const doc = { format: "sonara.visualizer.timeline", version: 1, meta: { name: unique("A11y timeline") }, markers: [{ id: "chorus", time: 2, kind: "chorus", label: "", basis: "person" }], tracks: [{ id: "preset", target: "preset", enabled: true, keys: [{ time: 0, value: "builtin:aurora", ease: "hold" }] }] };
+            const timeline = (await (await page.request.post("/api/v1/visualizer/timelines", { data: { track_id: tracks.items[0].id, document: doc, enabled: false }, headers })).json()) as { timeline: { id: string } };
+            try {
+              await visit("/visualizer/timelines", "visualizer timelines", async () => void (await expect(page.getByTestId("viz-timelines")).toBeVisible()));
+              await visit(`/visualizer/timelines/${timeline.timeline.id}`, "visualizer timeline editor", async () => {
+                await page.getByTestId("viz-timeline-marker").first().click();
+                await expect(page.getByTestId("viz-entry-form")).toBeVisible();
+                await page.getByTestId("viz-timeline-list-toggle").click();
+                await expect(page.getByTestId("viz-entry-list")).toBeVisible();
+              });
+            } finally {
+              await page.request.delete(`/api/v1/visualizer/timelines/${timeline.timeline.id}`, { headers });
+            }
+          }
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
