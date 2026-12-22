@@ -101,7 +101,6 @@ export function lightsError(error: unknown, fallback = "Couldn’t switch the li
   return errorMessage(error, fallback);
 }
 
-/** Whether an address of Home Assistant goes over the network unencrypted. */
 /** Why there's nothing to switch, or null when there is. */
 export function lightsAbsent(answer: Pick<LightsAnswer, "enabled" | "reason" | "lights">): string | null {
   if (!answer.enabled) return answer.reason === "recovery" ? "The server is in recovery mode: no light is contacted." : "Lights are switched off on this server.";
@@ -109,6 +108,9 @@ export function lightsAbsent(answer: Pick<LightsAnswer, "enabled" | "reason" | "
   return null;
 }
 
+/** Whether an address of Home Assistant goes over the network unencrypted: one with http://, or one without a scheme, which
+ * the server reaches over http (port 8123 when none is given). */
 export function plainHttp(kind: LightKind, address: string): boolean {
-  return kind === "home_assistant" && /^\s*http:\/\//i.test(address);
+  const text = address.trim();
+  return kind === "home_assistant" && text !== "" && (/^http:\/\//i.test(text) || !text.includes("://"));
 }

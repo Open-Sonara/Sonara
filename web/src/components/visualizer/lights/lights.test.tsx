@@ -93,6 +93,11 @@ describe("lights in words", () => {
     expect(plainHttp("home_assistant", "HTTP://10.0.0.2")).toBe(true);
     expect(plainHttp("home_assistant", "https://ha.example.org")).toBe(false);
     expect(plainHttp("wled", "http://192.168.1.5")).toBe(false);
+    // without a scheme the server goes over http too
+    expect(plainHttp("home_assistant", "homeassistant.local:8123")).toBe(true);
+    expect(plainHttp("home_assistant", " 10.0.0.2 ")).toBe(true);
+    expect(plainHttp("home_assistant", "  ")).toBe(false);
+    expect(plainHttp("hue", "192.168.1.20")).toBe(false);
   });
 
   it("says why there's nothing to switch", () => {
@@ -155,6 +160,9 @@ describe("adding a light", () => {
     expect(card).toHaveTextContent("Is this your bridge?");
     expect(card).toHaveTextContent("AB:CD:EF:01");
     expect(card).toHaveTextContent("001788fffe123456");
+    // the id comes from the certificate itself: the card says it proves nothing and how to check the fingerprint instead
+    expect(card).toHaveTextContent("proves nothing");
+    expect(card).toHaveTextContent("openssl s_client -connect <address>:443");
     expect(api.pair).toHaveBeenLastCalledWith({ address: "192.168.1.20" });
     await userEvent.click(screen.getByRole("button", { name: "Yes, it’s mine" }));
     expect(screen.queryByTestId("light-certificate")).not.toBeInTheDocument();

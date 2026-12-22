@@ -98,17 +98,21 @@ function TrustCertificate({ fingerprint, bridge, bridgeId, onTrust }: { fingerpr
       <p className="text-muted-foreground">
         {bridge ? (
           <>
-            Signify didn’t sign its certificate, so Sonara doesn’t trust it by itself.{" "}
+            Signify didn’t sign its certificate, so Sonara doesn’t trust it by itself. Bridges with current software have a signed one: this may be a very old bridge, or another device in your network answering in its place.{" "}
             {bridgeId && (
               <>
-                Compare the id with the one on the bridge’s bottom: <span className="font-mono text-foreground">{bridgeId}</span>.{" "}
+                The id it gives, <span className="font-mono text-foreground">{bridgeId}</span>, comes from that same certificate, so an id that matches the bridge’s label proves nothing.{" "}
               </>
             )}
           </>
         ) : (
-          "It has a certificate of its own, which nobody vouches for. Compare its fingerprint with the one Home Assistant shows. "
+          "It has a certificate of its own, which nobody vouches for. "
         )}
         Its certificate fingerprint is <span className="font-mono break-all text-foreground">{fingerprint}</span>.
+      </p>
+      <p className="text-muted-foreground">
+        To be sure it’s yours, read the fingerprint from another computer in the same network and compare, for example with{" "}
+        <span className="font-mono break-all text-foreground">openssl s_client -connect {"<address>"}:{bridge ? "443" : "<port>"} | openssl x509 -noout -fingerprint -sha256</span>.
       </p>
       <Button variant="outline" size="sm" className="w-fit" onClick={onTrust}>
         Yes, it’s mine
@@ -328,7 +332,7 @@ function ReachFields({ reach, onChange, keepsKey, editing }: { reach: Reach; onC
         {(p) => <Input {...p} value={reach.address} maxLength={300} placeholder={KIND_WORDS[kind].address} autoComplete="off" spellCheck={false} onChange={(e) => onChange({ address: e.target.value, pairing: null, certificate: null })} />}
       </FormField>
       {plainHttp(kind, reach.address) && (
-        <p className="text-sm text-amber-700 dark:text-amber-300">The token travels unencrypted over your network at an http:// address; use https:// where Home Assistant has it.</p>
+        <p className="text-sm text-amber-700 dark:text-amber-300">At this address the token travels unencrypted over your network: an address without https:// is reached over http. Use https:// where Home Assistant has it.</p>
       )}
       {kind === "home_assistant" && (
         <FormField
@@ -348,7 +352,7 @@ function ReachFields({ reach, onChange, keepsKey, editing }: { reach: Reach; onC
           {paired?.state === "press_button" && <p className="text-sm">Press the round button on the bridge, then choose “Pair” again within 30 seconds.</p>}
           {paired?.state === "paired" && paired.verified === false && paired.bridge_id && (
             <p className="text-sm text-muted-foreground">
-              An older bridge with a certificate of its own: compare the id <span className="font-mono text-foreground">{paired.bridge_id}</span> with the one on its bottom.
+              An older bridge with a certificate of its own, <span className="font-mono text-foreground">{paired.bridge_id}</span>: from now on Sonara talks only to the bridge with the certificate you accepted.
             </p>
           )}
           {paired?.state === "failed" && paired.error?.code === "certificate_unknown" && paired.certificate && !reach.certificate && (
