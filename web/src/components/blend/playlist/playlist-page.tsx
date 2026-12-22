@@ -17,6 +17,7 @@ import { personLabel } from "@/components/blend/shared/person";
 import { BlendWarnings } from "@/components/blend/shared/warnings";
 import { BallotLine } from "@/components/blend/votes/ballot";
 import { Button } from "@/components/ui/button";
+import { useVisualizerFor } from "@/components/visualizer/neighbors/visualizer-for";
 import { EmptyState, ListSkeleton } from "@/components/ui/states";
 import { blendsApi, retryBlends } from "@/lib/blend/api";
 import { isPlayableItem, type BlendPlaylist, type BlendTrackItem } from "@/lib/blend/items";
@@ -63,6 +64,7 @@ export function BlendPlaylistPage() {
 
 function Playlist({ blend, playlist }: { blend: BlendDetail; playlist: BlendPlaylist }) {
   const closed = isClosed(blend);
+  const viz = useVisualizerFor("blend", blend.id, blend.name);
   const curated = useQuery({ queryKey: playlistKeys.curated(blend.id), queryFn: () => playlistApi.curated(blend.id), retry: retryBlends });
   const votes = useQuery({ queryKey: voteKeys.playlist(blend.id), queryFn: () => votesApi.votes(blend.id), retry: retryBlends });
   const notes = useQuery({ queryKey: voteKeys.notes(blend.id), queryFn: () => votesApi.notes(blend.id), retry: retryBlends });
@@ -112,6 +114,7 @@ function Playlist({ blend, playlist }: { blend: BlendDetail; playlist: BlendPlay
           }
           className="max-w-3xl"
         />
+        {viz.dialog}
         <PlaylistRefresh blend={blend} />
       </div>
     );
@@ -139,6 +142,7 @@ function Playlist({ blend, playlist }: { blend: BlendDetail; playlist: BlendPlay
           playlistName={blend.name}
           onSave={saveSnapshot}
           saveNote={`The tracks of this playlist you can see, in this order; music outside the library gets an empty place that fills when it arrives. It doesn’t change with the Blend.`}
+          extraMenu={viz.offered ? viz.menuItem : undefined}
           extraButtons={
             <>
               {(curate || suggest) && (

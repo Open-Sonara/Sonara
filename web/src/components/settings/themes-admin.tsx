@@ -24,6 +24,7 @@ import type { ContrastReport, RegistryTheme, RegistryThemeInstall, Theme, ThemeC
 import { compatibilityText, PROJECT_REGISTRY, reviewBadge, safeLink, sourceBadge } from "@/lib/modules/directory";
 import { canInstallRequirements, componentsSummary, moduleResultText, requirementBadge, requirementHref, unmetRequirements } from "@/lib/registry/theme-admin";
 import { checkText, swatchColors, themeModesLabel, themeProblems } from "@/lib/theme/themes";
+import { ThemeVisualizer } from "@/components/visualizer/theme/theme-visualizer";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/utils/format";
 import { PageIntro, SettingsSection } from "./settings-section";
@@ -186,6 +187,7 @@ function InstalledTheme({ theme, defaults }: { theme: Theme; defaults: ThemeComp
         </div>
       </div>
       <PartsSummary components={theme.components} defaults={defaults} quiet />
+      <ThemeVisualizer nowPlaying={theme.components?.now_playing} />
       <ThemeRequirements theme={theme} requires={requires} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -473,6 +475,7 @@ function RegistryThemeDialog({ entry, version, onClose }: { entry: RegistryTheme
         ) : (
           <div className="grid gap-4" data-testid="registry-theme-preview">
             <PartsSummary components={preview.data.components} defaults={themes.data?.defaults} />
+            <ThemeVisualizer nowPlaying={preview.data.components?.now_playing} />
             <ContrastReportView contrast={preview.data.contrast} />
             {requires.length > 0 && (
               <section className="grid gap-2" aria-labelledby="theme-preview-requires">

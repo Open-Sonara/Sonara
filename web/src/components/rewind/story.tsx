@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, LayoutGrid, Pause, Play, Rows3 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type TouchEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type TouchEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { slideTitle, type StorySlide } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
@@ -12,9 +12,10 @@ const AUTOPLAY_MS = 7_000;
 /**
  * The Rewind story: one card at a time, advanced by tapping, swiping, the arrow keys or the buttons.
  * Nothing moves on its own unless the listener presses Play (and Pause stops it); animations follow
- * `prefers-reduced-motion`. "See all cards" shows the whole story as a list.
+ * `prefers-reduced-motion`. "See all cards" shows the whole story as a list. `extra`: more controls beside them (Phase 44:
+ * "Play as visuals").
  */
-export function Story({ slides, report, title }: { slides: StorySlide[]; report: CardReport; title: string }) {
+export function Story({ slides, report, title, extra }: { slides: StorySlide[]; report: CardReport; title: string; extra?: ReactNode }) {
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [playing, setPlaying] = useState(false);
@@ -174,9 +175,12 @@ export function Story({ slides, report, title }: { slides: StorySlide[]; report:
         <span className="text-sm text-muted-foreground tabular-nums" aria-hidden>
           {index + 1} / {count}
         </span>
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setAll(true)} data-testid="rewind-show-all">
-          <LayoutGrid aria-hidden /> See all cards
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          {extra}
+          <Button variant="ghost" size="sm" onClick={() => setAll(true)} data-testid="rewind-show-all">
+            <LayoutGrid aria-hidden /> See all cards
+          </Button>
+        </div>
       </div>
       {/* Announces the new card when you move (not while it plays on its own). */}
       <p className="sr-only" aria-live={playing ? "off" : "polite"} aria-atomic="true">

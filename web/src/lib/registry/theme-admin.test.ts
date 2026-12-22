@@ -25,7 +25,7 @@ describe("the parts a theme changes", () => {
       buttons: { shape: "pill", style: "solid" },
       cards: { ...DEFAULTS.cards, shadow: "glow", artwork_radius: 16 },
       typography: { ...DEFAULTS.typography, heading_font: "serif", uppercase_labels: true, scale: 1.1 },
-      now_playing: { ...DEFAULTS.now_playing, visualizer: "io.github.open-sonara.spectrum:spectrum" },
+      now_playing: { ...DEFAULTS.now_playing, visualizer: "io.github.open-sonara.spectrum:spectrum", visualizer_preset: "builtin:aurora", visualizer_palette: "artwork" },
       background: { ...DEFAULTS.background, style: "gradient", gradient_angle: 135 },
     };
     expect(componentsSummary(theme, DEFAULTS)).toEqual([

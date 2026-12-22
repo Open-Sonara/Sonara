@@ -149,7 +149,8 @@ function Body({ draft, fields, onClose }: { draft: RuleDraft; fields: RuleFields
 type Shows = "preset" | "collection" | "settings";
 const KEEP = "keep";
 
-function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: RuleAction) => void }) {
+/** "Then": also the editor of a playlist's, Collection's, Blend's, era's or chapter's own rule (U5's "Visualizer for this …"). */
+export function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: RuleAction) => void }) {
   const id = useId();
   const gallery = useGallery();
   const collections = useCollections();

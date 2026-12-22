@@ -55,6 +55,7 @@ import { SmartPlaylistPanel } from "@/components/smart/smart-playlist-panel";
 import { RevisionList } from "@/components/vault/recovery/revision-list";
 import { useVaultAccess } from "@/components/vault/recovery/shared";
 import { EarlierVersionsLink } from "@/components/timemachine/playlists/earlier-versions-link";
+import { useVisualizerFor } from "@/components/visualizer/neighbors/visualizer-for";
 import type { RevisionRestoreResult } from "@/lib/vault/revisions";
 
 const PAGE_SIZE = 200;
@@ -156,6 +157,7 @@ export default function PlaylistPage() {
   });
 
   const playlist = playlistQuery.data;
+  const viz = useVisualizerFor("playlist", playlist?.id, playlist?.name ?? "");
   const offlineCollection = useOfflineStore((s) => (s.enabled ? (s.collections.find((c) => c.key === `playlist:${id}`) ?? null) : null));
   // Opening a saved playlist brings its offline copy up to date (new tracks saved, removed ones dropped).
   const syncedFor = useRef<number | null>(null);
@@ -417,6 +419,7 @@ export default function PlaylistPage() {
               <kit.Item onSelect={() => void duplicate()}>
                 <Copy aria-hidden /> Duplicate
               </kit.Item>
+              {viz.menuItem(kit)}
               {a.canLeave && (
                 <kit.Item onSelect={() => setTab("people")}>
                   <LogOut aria-hidden /> Leave playlist…
@@ -623,6 +626,7 @@ export default function PlaylistPage() {
       {a.canShare && <ShareDialog playlist={playlist} open={sharing} onOpenChange={setSharing} />}
       {canManage && <CoverDialog playlist={playlist} open={covering} onOpenChange={setCovering} />}
       {a.canAdd && <MergeDialog playlist={playlist} open={merging} onOpenChange={setMerging} />}
+      {viz.dialog}
       {canDownload && <AddDownloadDialog open={downloading} onOpenChange={setDownloading} playlistId={playlist.id} />}
     </div>
   );

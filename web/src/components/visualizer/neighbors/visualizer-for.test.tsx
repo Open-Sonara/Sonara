@@ -1,0 +1,99 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { VizNeighbor } from "@/lib/viz-app/neighbors";
+import { VisualizerForButton } from "./visualizer-for";
+
+let features: { visualizer?: boolean } | null = { visualizer: true };
+const { neighbors, center, toasts } = vi.hoisted(() => ({
+  neighbors: { get: vi.fn(), put: vi.fn(), clear: vi.fn() },
+  center: { allPresets: vi.fn(), collections: vi.fn() },
+  toasts: { success: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock("sonner", () => ({ toast: toasts }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: ["library.stream", "visualizer.use"] }) }));
+vi.mock("@/lib/viz-app/neighbors", async (original) => {
+  const actual = await original<typeof import("@/lib/viz-app/neighbors")>();
+  return { ...actual, neighborsApi: neighbors };
+});
+vi.mock("@/lib/viz-app/center/api", async (original) => {
+  const actual = await original<typeof import("@/lib/viz-app/center/api")>();
+  return { ...actual, centerApi: { ...actual.centerApi, ...center } };
+});
+
+const ID = "01a2b3c4-0000-4000-8000-000000000001";
+function neighbor(over: Partial<VizNeighbor> = {}): VizNeighbor {
+  return { kind: "chapter", id: ID, name: "Berlin years", rules_available: true, rule: null, other_rules: 0, colors: { basis: "artwork", primary: "#1f7a6d", vivid: "#59c9a5", palette: ["#59c9a5", "#1f7a6d", "#071324"] }, ...over };
+}
+
+function wrap(node: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  client.setQueryData(queryKeys.me, { user: { id: "me" }, features });
+  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+}
+
+beforeEach(() => {
+  features = { visualizer: true };
+  for (const fn of [...Object.values(neighbors), ...Object.values(center), ...Object.values(toasts)]) fn.mockReset();
+  center.allPresets.mockResolvedValue({ items: [] });
+  center.collections.mockResolvedValue({ items: [], next_cursor: null });
+});
+
+describe("Visualizer for this …", () => {
+  it("isn't offered, and nothing is asked, while the Visualizer is off for the person", () => {
+    features = { visualizer: false };
+    wrap(<VisualizerForButton kind="chapter" id={ID} name="Berlin years" />);
+    expect(screen.queryByTestId("viz-for")).toBeNull();
+    expect(neighbors.get).not.toHaveBeenCalled();
+  });
+
+  it("isn't offered when the server keeps no rules", async () => {
+    neighbors.get.mockResolvedValue(neighbor({ rules_available: false }));
+    wrap(<VisualizerForButton kind="chapter" id={ID} name="Berlin years" />);
+    await waitFor(() => expect(neighbors.get).toHaveBeenCalledWith("chapter", ID));
+    expect(screen.queryByTestId("viz-for")).toBeNull();
+  });
+
+  it("offers the chapter's own colors and saves them as its rule", async () => {
+    neighbors.get.mockResolvedValue(neighbor());
+    neighbors.put.mockResolvedValue(neighbor({ rule: { id: "r1", name: "Berlin years", enabled: true, action: { palette: "custom", colors: ["#59c9a5", "#1f7a6d", "#071324"] }, then: "its colors", preset: null, preset_preview_url: null, collection: null, problem: null } }));
+    wrap(<VisualizerForButton kind="chapter" id={ID} name="Berlin years" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    expect(screen.getByRole("heading", { name: "Visualizer for Berlin years" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "The colors of its picture" })).toHaveTextContent("#59c9a5");
+    await userEvent.click(screen.getByTestId("viz-for-save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Say what it changes/); // nothing chosen yet
+    expect(neighbors.put).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Use these colors" }));
+    expect(screen.getByRole("button", { name: "It uses these colors" })).toBeDisabled();
+    await userEvent.click(screen.getByTestId("viz-for-save"));
+    await waitFor(() => expect(neighbors.put).toHaveBeenCalledWith("chapter", ID, { palette: "custom", colors: ["#59c9a5", "#1f7a6d", "#071324"] }, true));
+    await waitFor(() => expect(screen.queryByTestId("viz-for-dialog")).toBeNull());
+  });
+
+  it("says what's wrong with a rule that's passed over, and takes it away", async () => {
+    neighbors.get.mockResolvedValue(neighbor({ kind: "playlist", other_rules: 2, rule: { id: "r1", name: "Late nights", enabled: true, action: { preset: "preset:gone" }, then: "a preset that's gone", preset: null, preset_preview_url: null, collection: null, problem: "missing" } }));
+    neighbors.clear.mockResolvedValue(undefined);
+    wrap(<VisualizerForButton kind="playlist" id={ID} name="Late nights" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    expect(screen.getByRole("status")).toHaveTextContent(/isn’t there any more/);
+    expect(screen.getByText(/2 more of your rules name this playlist/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Take it away" }));
+    await waitFor(() => expect(neighbors.clear).toHaveBeenCalledWith("playlist", ID));
+  });
+
+  it("says Time Machine is off for an era or chapter", async () => {
+    neighbors.get.mockResolvedValue(neighbor());
+    neighbors.put.mockRejectedValue(new ApiError({ status: 409, code: "timemachine_disabled", message: "Time Machine is off." }));
+    wrap(<VisualizerForButton kind="chapter" id={ID} name="Berlin years" />);
+    await userEvent.click(await screen.findByTestId("viz-for"));
+    await userEvent.click(screen.getByRole("button", { name: "Use these colors" }));
+    await userEvent.click(screen.getByTestId("viz-for-save"));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringMatching(/Time Machine is off/)));
+  });
+});

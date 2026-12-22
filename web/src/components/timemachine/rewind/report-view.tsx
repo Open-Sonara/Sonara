@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Story } from "@/components/rewind/story";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ListSkeleton } from "@/components/ui/states";
+import { PlayAsVisuals } from "@/components/visualizer/rewind/play-as-visuals";
 import { rewindApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { storySlides } from "@/lib/rewind/rewind";
@@ -126,7 +127,7 @@ export function ReportView({ report }: { report: HistoricalReport }) {
         <EmptyState icon={ListMusic} title="Not enough listening in this period" description="A Rewind needs at least five plays in the period, as far as Sonara knows." />
       ) : (
         <>
-          {slides.length > 0 && <Story slides={slides} report={report} title={title} />}
+          {slides.length > 0 && <Story slides={slides} report={report} title={title} extra={<PlayAsVisuals title={title} report={report} slides={slides} cardReport={report} />} />}
           <MilestonesCard report={report} />
         </>
       )}

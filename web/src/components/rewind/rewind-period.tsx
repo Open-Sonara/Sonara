@@ -29,6 +29,7 @@ import { RewindWatchInsights } from "@/components/watch/automation/rewind-watch"
 import { CoverageNote } from "@/components/stats/coverage-note";
 import { ScopeChooser } from "./scope-chooser";
 import { SharePanel } from "./share-panel";
+import { PlayAsVisuals } from "@/components/visualizer/rewind/play-as-visuals";
 import { Story } from "./story";
 import { HistoricalRewindLink } from "@/components/timemachine/rewind/historical-rewind-link";
 import { MilestonesCard } from "@/components/timemachine/rewind/milestones-card";
@@ -263,7 +264,7 @@ export function RewindPeriodView({ period, scope = null }: { period: string; sco
         />
       ) : (
         <>
-          <Story slides={slides} report={r} title={`Your Rewind: ${title}`} />
+          <Story slides={slides} report={r} title={`Your Rewind: ${title}`} extra={<PlayAsVisuals title={title} report={r} slides={slides} cardReport={r} />} />
           {compared && (
             <p className="-mt-3 text-sm text-muted-foreground" data-testid="rewind-compared-with">
               Changes are against {beforeWords(r)}: {formatDay(compared.first_day)} – {formatDay(compared.last_day)}.
