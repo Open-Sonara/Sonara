@@ -253,7 +253,7 @@ class Parser {
         count(1);
         return { k: "mem", shared: name === "gmegabuf", at: args[0] };
     }
-    const compare = INNER[name];
+    const compare = Object.hasOwn(INNER, name) ? INNER[name] : undefined;
     if (compare) {
       count(2);
       return { k: "bin", op: compare, a: args[0], b: args[1] };

@@ -1,6 +1,6 @@
 "use client";
 
-import { Clapperboard, ListMusic, Maximize2, MicVocal, MonitorPlay, MoreHorizontal, Music2 } from "lucide-react";
+import { Clapperboard, ListMusic, Maximize2, MicVocal, MonitorPlay, MoreHorizontal, Music2, Waves } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DevicePanel, DevicePicker } from "@/components/connect/device-picker";
@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useVideoLink, VideoToggle } from "@/components/videos/video-toggle";
+import { useVizToggle, VisualizerToggle } from "@/components/visualizer/player/viz-toggle";
 import { collapsedControls, type CollapsibleControl } from "@/lib/player/bar-layout";
 import { closeVideo, openVideo } from "@/lib/videos/switch";
 import { cn } from "@/lib/utils";
@@ -80,6 +81,7 @@ function MoreMenu({ collapsed, hasQueue, devices }: { collapsed: ReadonlySet<Col
   const setFullScreen = useUiStore((s) => s.setFullScreenPlayerOpen);
   const { trackId, link } = useVideoLink();
   const videoOn = useVideoStore((s) => (trackId ? s.active?.trackId === trackId : false));
+  const viz = useVizToggle();
   const close = () => setOpen(false);
   const rows: ReactNode[] = [];
   if (collapsed.has("video") && trackId && link)
@@ -98,6 +100,21 @@ function MoreMenu({ collapsed, hasQueue, devices }: { collapsed: ReadonlySet<Col
     );
   if (collapsed.has("now-playing"))
     rows.push(<MoreRow key="np" icon={<MonitorPlay aria-hidden />} label="Now playing view" pressed={nowPlaying.pressed} onClick={nowPlaying.toggle} testId="more-now-playing" />);
+  if (collapsed.has("visualizer") && viz.available)
+    rows.push(
+      <MoreRow
+        key="viz"
+        icon={<Waves aria-hidden />}
+        label="Visualizer"
+        pressed={viz.pressed}
+        disabled={viz.disabled}
+        onClick={() => {
+          viz.toggle();
+          close();
+        }}
+        testId="more-visualizer"
+      />,
+    );
   if (collapsed.has("fullscreen"))
     rows.push(
       <MoreRow
@@ -165,7 +182,7 @@ function MoreMenu({ collapsed, hasQueue, devices }: { collapsed: ReadonlySet<Col
 
 /**
  * The player bar's right-hand controls, in groups with one button size and equal gaps: [video, Now playing,
- * Lyrics, Queue] · [Devices] · [Volume] · [Full screen, More]. It measures its own width and moves the less-used
+ * Lyrics, Queue] · [Devices] · [Volume] · [Visualizer, Full screen, More]. It measures its own width and moves the less-used
  * controls into "More" when they don't fit, so nothing clips or wraps.
  */
 export function PlayerExtras() {
@@ -181,7 +198,8 @@ export function PlayerExtras() {
   const { hasQueue, lyricsLabel } = useBarState();
   const { link } = useVideoLink();
   const devices = useConnectStore((s) => s.status) !== "off";
-  const collapsed = collapsedControls(width, { video: Boolean(link), devices });
+  const visualizer = useVizToggle().available;
+  const collapsed = collapsedControls(width, { video: Boolean(link), devices, visualizer });
   const nowPlaying = usePanelToggle("now-playing");
   const lyrics = useLyricsToggle();
   const queue = usePanelToggle("queue");
@@ -206,6 +224,7 @@ export function PlayerExtras() {
       {devices && !collapsed.has("devices") && <DevicePicker />}
       <VolumeControl slider={!collapsed.has("volume-slider")} />
       <div className="flex items-center gap-1">
+        {!collapsed.has("visualizer") && <VisualizerToggle />}
         {!collapsed.has("fullscreen") && (
           <PlayerButton label="Full-screen player" onClick={() => setFullScreen(true)} disabled={!hasQueue} size="sm">
             <Maximize2 className="size-4" aria-hidden />

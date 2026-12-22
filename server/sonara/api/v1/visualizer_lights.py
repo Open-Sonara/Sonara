@@ -130,7 +130,7 @@ def visualizer_light_probe(body: LightLook, db: DB, user: VizManager, limiter: L
 def visualizer_light_pair(body: LightPairing, db: DB, user: VizManager, limiter: Limiter) -> LightPaired:
     """Pair a Hue bridge: call it, press the button on the bridge, call it again within 30 seconds."""
     _limit_devices(limiter, user)
-    return LightPaired.model_validate(devices.pair(db, user, body.address))
+    return LightPaired.model_validate(devices.pair(db, user, body.address, body.certificate))
 
 
 @router.get("/lights/devices/{light_id}")

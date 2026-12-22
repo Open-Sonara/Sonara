@@ -37,7 +37,7 @@ function source(over: Partial<FrameSource> = {}) {
   return { made, state };
 }
 
-function setup(made: FrameSource | null) {
+function setup(made: FrameSource | null, waveform = true) {
   const clock = new ManualClock();
   const hub = new AnalysisHub({ clock, sources: made ? [made] : [] });
   let target: Ticking | null = null;
@@ -54,6 +54,7 @@ function setup(made: FrameSource | null) {
   const feed = startAnalysisFeed((message, transfer) => sent.push({ message, transfer }), {
     hub: () => Promise.resolve(hub),
     ticker: () => Promise.resolve({ add: (added: Ticking) => ((target = added), { wake, remove }) }),
+    waveform: () => Promise.resolve(waveform),
   });
   const run = (frames: number) => {
     for (let i = 0; i < frames; i += 1) {
@@ -92,6 +93,18 @@ describe("what a component with audio.analysis gets", () => {
     expect(transfer).toEqual([message.bands!.buffer, message.waveform!.buffer, message.left!.buffer, message.right!.buffer]);
     // Its own copies: the shared frame's arrays must survive being handed over.
     expect(transfer).not.toContain(t.hub.frame(0).bands.buffer);
+  });
+
+  it("leaves out the waveform unless the person lets apps have it", async () => {
+    const { made } = source();
+    const t = setup(made, false);
+    await Promise.resolve();
+    await Promise.resolve();
+    t.run(5);
+    const { message, transfer } = t.sent.at(-1)!;
+    expect(message).toMatchObject({ basis: "measured", waveform: null, left: null, right: null });
+    expect(message.bands).toHaveLength(32);
+    expect(transfer).toEqual([message.bands!.buffer]);
   });
 
   it("falls to zero after a pause, then lets go of the analysis until something plays again", async () => {

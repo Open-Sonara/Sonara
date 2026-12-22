@@ -8,6 +8,7 @@ import type { LayerEnv, LayerInstance, LayerModule, Size, UpdateContext } from "
 import { luminance, toCss } from "../../scene/color";
 import { Covers, CoverTurn, exposure, softCover, type CoverSource, type Exposure, type Soft } from "../shared/cover";
 import { ease } from "../shared/ink";
+import { FAR_SHIFT, Viewpoint } from "../shared/parallax";
 import type { PARAMS } from "./spec";
 
 type P = typeof PARAMS;
@@ -98,6 +99,7 @@ class Backdrop implements LayerInstance {
   private readonly covers: Covers | null;
   private readonly grade: Exposure = { power: 1, factor: 1 };
   private phase: number;
+  private readonly view = new Viewpoint();
   private swell = 0;
   /** For Canvas 2D: the last few graded copies. */
   private readonly graded: { of: HTMLCanvasElement; key: number; canvas: HTMLCanvasElement }[] = [];
@@ -116,6 +118,7 @@ class Backdrop implements LayerInstance {
     const { params } = this.env;
     this.cover.update(ctx, 1.6, true);
     this.phase += ctx.dt;
+    this.view.update(ctx);
     this.swell += (ctx.frame.bass * ctx.motion - this.swell) * glide(ctx.dt, ctx.frame.bass > this.swell ? 0.12 : 0.5);
     // Nothing in it is sharp: half the pixels each way look the same.
     this.target.scale = params.num("blur") < 0.15 ? 1 : ctx.quality.shaderSteps >= 0.8 ? 0.5 : 0.34;
@@ -149,7 +152,9 @@ class Backdrop implements LayerInstance {
     exposure(soft, goal, this.grade);
     p.f("uGradeB", this.grade.power, this.grade.factor);
     p.f("uPhase", this.phase).f("uFlow", params.num("flow")).f("uZoom", params.num("zoom")).f("uSaturation", params.num("saturation")).f("uTint", params.num("tint")).f("uVignette", params.num("vignette"));
-    p.f("uDrift", drift * Math.sin(this.phase * 0.071), drift * Math.cos(this.phase * 0.053));
+    // Far away: the picture moves with the viewpoint by a fifth of the cover's way (sampled the other way round).
+    const depth = params.num("parallax") * FAR_SHIFT;
+    p.f("uDrift", drift * Math.sin(this.phase * 0.071) + this.view.x * depth, drift * Math.cos(this.phase * 0.053) + this.view.y * depth);
     p.f("uSwell", this.level()).f("uLimit", 1.1 * goal ** (1 / 2.2)).f("uLight", luminance(palette.background) > 0.4 ? 1 : 0);
     env.gl.draw(program, target);
   }
@@ -186,8 +191,9 @@ class Backdrop implements LayerInstance {
     const flow = params.num("flow");
     const side = Math.max(width, height) * params.num("zoom") * (1 + 0.45 * flow);
     const drift = params.num("drift") * 0.08 * side;
-    const x = width / 2 + drift * Math.sin(this.phase * 0.071);
-    const y = height / 2 + drift * Math.cos(this.phase * 0.053);
+    const depth = params.num("parallax") * FAR_SHIFT * (height / 2);
+    const x = width / 2 + drift * Math.sin(this.phase * 0.071) - this.view.x * depth;
+    const y = height / 2 + drift * Math.cos(this.phase * 0.053) + this.view.y * depth;
     const put = (angle: number, scale: number, a: number) => {
       ctx.save();
       ctx.globalAlpha = a;

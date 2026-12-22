@@ -15,6 +15,7 @@ export const PARAMS = [
   number("turn", "Turns per minute", 33.3, 0, 60, { show_if: { key: "style", values: ["circle", "vinyl", "record", "cd"] } }),
   number("pulse", "Beats with the bass", 0.35, 0, 1),
   number("tilt", "Sways in space", 0.3, 0, 1),
+  number("parallax", "Floats in front", 0, 0, 1, { help: "Moves more than what’s behind it as the pointer moves or the view wanders: depth" }),
   integer("pieces", "Pieces along a side", 1, 1, 12, { show_if: square, help: "They rise with the music" }),
   number("lift", "How far pieces rise", 0.5, 0, 1, { show_if: square, advanced: true }),
   choice("ring", "Around it", "none", { none: "Nothing", bars: "Bars", line: "A line" }),

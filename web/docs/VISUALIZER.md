@@ -25,6 +25,10 @@ Always load it with `import()`. Nothing of it may be in a page's first download,
 
 `imports.test.ts` checks what can be checked of this: allowed imports, no loops outside `ticker.ts`, no network, no `eval`.
 
+## In the player
+
+The website shows the engine through one session per page (`lib/viz-app/session.ts`, loaded by `loadVizSession()` the first time somebody opens a picture): one stage that moves between the full-screen player's view, immersive, ambient, a preview on another page and the settings' test without starting again, one hub for the page (`pageHub()`, lent to the live link), the preset chosen by the person, the server's pick, a collection or the device's order, and the person's and the device's settings. `lib/viz-app/player.ts` is the light part every page may import (`openViz`, `closeViz`, `chooseVizPreset`, the store with what shows and what it rests on); `<VizSurface place="preview" />` shows the player's picture on a page. The player's preset controls offer only `stage.controls` (fewer on the simpler scene without WebGL 2, none on the lightweight picture). `e2e/visualizer-player.spec.ts` proves playback first with real audio: Ultra, a preset whose shader doesn't compile, a lost graphics context and a two-second stall of the main thread while songs go on gapless and with a crossfade.
+
 ## Folders
 
 | Folder | |
@@ -121,6 +125,7 @@ Layers that show text and covers build on `layers/shared/`:
 | `cover.ts` | Covers as textures shared per context, soft copies, `exposure` so light and dark covers end up equally bright, `CoverTurn` for changes |
 | `fallback-cover.ts` | A calm picture for songs without a cover, always the same for the same song, without letters |
 | `plane.ts` | A flat thing in space seen by a camera in front of the picture (lyrics "in space") |
+| `parallax.ts` | `Viewpoint`: the pointer on the picture or a slow wander, the same for every layer at the same moment. The cover's `parallax` moves it against the viewpoint by `NEAR_SHIFT`, the blurred cover's by `FAR_SHIFT` (about a fifth), so the two show depth; reduced motion all but stops it |
 
 `ctx.wall` is real time, also while the picture stands still (text that comes and goes); `ctx.dt` stops. A stage at rest looks every 400 ms whether the position moved (a seek while paused) or a layer's `outdated()` says it shows something that isn't true any more (a clock), and draws once.
 ### Bars, lines and meters
@@ -191,7 +196,7 @@ Colors are mixed as sRGB, premultiplied, in 16-bit float targets, with grain in 
 A layer with `group: "3d"` in its spec gives the scene a camera: `render/gl3d/camera.ts` is loaded with the first such layer, and from then on every layer's `ctx.space` (`Space` in `render/types.ts`) holds view, projection, eye and field of view of the frame. Without one `ctx.space` is `undefined`.
 
 - **World**: y up, the camera looks along −z, one unit is the camera's distance / 6. Everything is drawn into the layer's own target with `target.depth: true`; layers don't share depth.
-- **Camera** (`scene.camera`, keys in `CAMERA_PARAMS`): `still`, `sway`, `orbit`, `fly` (7 units a second at speed 1), `curve` (`curveAt`, the same in GLSL as `CURVE_GLSL`), `dolly`; `fov` (of the shorter side, so tall pictures see as much across as wide ones see up), `distance`, `height`, `turn`, `tilt`, `speed`, `sway`, `shake`, `look` (pointer), `ease` (seconds every change glides). A new mode crossfades from where the camera is. Reduced motion: shake off, sway × 0.15, movement × 0.15² on top of the slower time, so the camera all but stands.
+- **Camera** (`scene.camera`, keys in `CAMERA_PARAMS`): `still`, `sway`, `orbit`, `fly` (7 units a second at speed 1), `curve` (`curveAt`, the same in GLSL as `CURVE_GLSL`), `dolly`; `fov` (of the shorter side, so tall pictures see as much across as wide ones see up), `distance` (on a tall picture `still`, `sway`, `orbit` and `dolly`, which look at the middle, step back by up to 1.6 × so what stands there fits across), `height`, `turn`, `tilt`, `speed`, `sway`, `shake`, `look` (pointer), `ease` (seconds every change glides). A new mode crossfades from where the camera is. Reduced motion: shake off, sway × 0.15, movement × 0.15² on top of the slower time, so the camera all but stands.
 - **Text and pictures in space**: `ctx.space.plane(out, { x, y, z, yaw, pitch, roll, scale })` gives the matrix for a flat thing in picture units (1 = half the picture's height). At z = 0 without angles it is exactly where the 2D picture would be. It follows only the camera's small turns, so what is on it stays readable.
 - **Kit** (`render/gl3d/`): `math.ts` (matrices into arrays you keep, `project`, `approach`, `drift`, `hash2` = GLSL `hash(vec2)`, `memo`/`renew` for cache checks without keys), `mesh.ts` (grid, box, sphere, torus, extrude, polygon; `segmentsFor(detail3d, …)`), `gpu.ts` (attribute locations, instances, `uploadMesh`, `drawMesh`, `solid`/`glowing` states), `light.ts` (`LIGHT_GLSL`: sun, sky and ground light, four point lights, GGX, fog into the environment, `rayAt`, `environment`; `Lights` fills it from the palette), `history.ts` (the spectrum of the last 128 moments as a texture).
 - **Layers**: `terrain` (lines, land or points, the music's history as ridges, sun, water), `city`, `tunnel` (a tube along the curve), `objects` (solids in arrangements with materials, cover and floor), `particles3d` (up to 60 000, shared with the quality's particle budget). Each has a Canvas 2D version that keeps its idea and uses the same camera.
@@ -233,3 +238,12 @@ Pictures go to `visualizer-lab-out/` (not in git). `--software` draws on the pro
 
 
 Tests use strict stand-ins for the contexts (`render/testing.ts`): a NaN, a texture read while it's drawn into, or an object that is not freed fails them. `new StageBench()` is a stage on a clock the test moves.
+
+## The editor
+
+`/visualizer/edit/[ref]` (`new`, `new?from=<ref>`) is `components/visualizer/editor/`, its pure parts `lib/viz-app/editor/`. It writes no list of layers, effects or parameters of its own: the layer picker comes from `CATALOG`, the inspector from each layer's `ParamSpec`s (`group` makes a section, `advanced` folds it under "More settings", `animatable` adds "React to music"), effects from `EFFECTS`, the camera from `CAMERA_PARAMS`, nodes from `NODES`. A new layer with complete specs appears in the editor without a change there. The field for a spec goes by its `type`: numbers get a slider and a box, `color` a picker, `gradient` stops on a bar, `image` the person's pictures with an upload, `band` a range on a live spectrum, `code` the code editor.
+
+- The scene format (`scene/*`) is in the editor page's first download; the drawing (`render/*`) comes with `import()` when the preview starts, and the node canvas (`@xyflow/react`) when the Nodes tab opens.
+- The preview shows each change through `stage.show`, which runs `normalize` like everywhere else; a kept draft is normalized when it's brought back. The server checks the document again on save, and `lib/viz-app/editor/fields.ts` places its 422 field paths next to their fields.
+- Shader code of an imported preset, one from a template or a module, or one that isn't the person's is compiled only after "Run" (`codeWaits`). `planShader` gives the dialect, the declared values (`p1`…`p12`) and problems by the person's own line numbers.
+- Drafts stay in this browser (`lib/viz-app/editor/draft.ts`) until saved or discarded; a save carries the version it started from, and a 409 asks whether to keep the changes as a copy or take the saved one.

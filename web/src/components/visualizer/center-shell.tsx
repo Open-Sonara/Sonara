@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Sonara Visualizer (Phase 44): the frame of the center's pages: title, the list of pages (a vertical list on larger screens,
- * scrolling chips on phones), and what is shown while the Visualizer is off or somebody may not use it. The pages come from
+ * Sonara Visualizer (Phase 44): the frame of the center's pages: title, the list of pages (a vertical list when the page has room,
+ * scrolling chips otherwise), and what is shown while the Visualizer is off or somebody may not use it. The pages come from
  * `lib/viz-app/nav.ts` and are listed only once they work and the person may open them. Nothing of the engine is loaded here.
  */
 import Link from "next/link";
@@ -50,10 +50,10 @@ function CenterNav({ pages }: { pages: VizPage[] }) {
   ));
   return (
     <nav aria-label="Visualizer" className="min-w-0">
-      <ul ref={chips} className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:hidden">
+      <ul ref={chips} className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 @3xl:hidden">
         {links}
       </ul>
-      <ul className="hidden gap-0.5 md:grid">{links}</ul>
+      <ul className="hidden gap-0.5 @3xl:grid">{links}</ul>
     </nav>
   );
 }
@@ -81,6 +81,7 @@ function Content({ children }: { children: ReactNode }) {
 
 export function VisualizerCenterShell({ children }: { children: ReactNode }) {
   const user = useCurrentUser();
+  const pathname = usePathname();
   const allowed = canUseVisualizer(user);
   const settings = useVizSettings(allowed);
   const on = vizIsOn(settings.data) === true;
@@ -91,13 +92,21 @@ export function VisualizerCenterShell({ children }: { children: ReactNode }) {
         <VisualizerAccessNeeded />
       </div>
     );
+  // The preset editor is a wide page of its own: no title or list of pages around it.
+  if (activeVizPage(pathname)?.key === "editor")
+    return (
+      <div className="grid min-w-0 pt-3 md:pt-4" data-testid="viz-shell">
+        <Content>{children}</Content>
+      </div>
+    );
   // While it's off only the page with the switch works.
   const pages = visibleVizPages(user, capabilities.data).filter((p) => on || p.href === VIZ_SETTINGS);
   const listed = pages.length > 1;
   return (
-    <div className="grid min-w-0 gap-4 pt-4 md:pt-6" data-testid="viz-shell">
+    // The list goes beside the page only when the page has room for both (the library's panel takes some of the screen).
+    <div className="@container grid min-w-0 gap-4 pt-4 md:pt-6" data-testid="viz-shell">
       <PageHeader title="Visualizer" description="Moving pictures that follow the music you play." className="pb-0" />
-      <div className={cn("grid min-w-0 grid-cols-1 gap-6", listed && "md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10")}>
+      <div className={cn("grid min-w-0 grid-cols-1 gap-6", listed && "@3xl:grid-cols-[11rem_minmax(0,1fr)] @3xl:gap-10")}>
         {listed && <CenterNav pages={pages} />}
         <div className="grid min-w-0 content-start gap-6">
           <Content>{children}</Content>

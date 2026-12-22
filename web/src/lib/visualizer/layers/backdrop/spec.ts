@@ -5,6 +5,7 @@ export const PARAMS = [
   number("blur", "Blur", 0.6, 0, 1, { animatable: false }),
   number("flow", "Colors flow", 0.5, 0, 1),
   number("drift", "Drifts", 0.4, 0, 1),
+  number("parallax", "Depth behind the cover", 0, 0, 1, { help: "Moves a little as the pointer moves or the view wanders, less than a cover that floats in front" }),
   number("zoom", "Enlarged", 1.3, 1, 4, { unit: "×" }),
   number("brightness", "Brightness", 0.5, 0, 1, { flash: 0.6, help: "Light and dark covers come out equally bright" }),
   number("saturation", "Color", 1.1, 0, 2, { flash: 0.05 }),

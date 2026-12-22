@@ -3,6 +3,7 @@ import { applyBandMap, createBandMap, glide, type BandMap } from "../../analysis
 import type { AnalysisFrame } from "../../analysis/frame";
 import type { LayerEnv, Space, UpdateContext } from "../../render/types";
 import { CoverTurn } from "../shared/cover";
+import { NEAR_SHIFT, Viewpoint } from "../shared/parallax";
 import { newRegion, regionOf, unitOf } from "../shared/place";
 import type { PlaneAt } from "../shared/plane";
 import { armAngle, Drops, layoutOf, sleeveWay, type Layout, type Style } from "./shape";
@@ -48,6 +49,7 @@ export class ArtworkState {
   private readonly goal = new Float32Array(RING);
   private readonly region = newRegion();
   private readonly way = { out: 1, change: 1 };
+  private readonly view = new Viewpoint();
   private pointerX = 0;
   private pointerY = 0;
   private armStarted = false;
@@ -84,6 +86,13 @@ export class ArtworkState {
     this.at.scale = (this.layout.half / size.height) * 2 * (1 + (still ? 0 : params.num("pulse") * 0.07 * motion * this.pulse));
     this.at.x = (this.layout.x * 2 - size.width) / size.height;
     this.at.y = 1 - (this.layout.y * 2) / size.height;
+    // Near things move against the viewpoint more than far ones (the blurred cover's own parallax).
+    const depth = still ? 0 : params.num("parallax");
+    if (depth > 0) {
+      this.view.update(ctx);
+      this.at.x -= this.view.x * depth * NEAR_SHIFT;
+      this.at.y -= this.view.y * depth * NEAR_SHIFT;
+    }
 
     const ringed = params.str("ring") !== "none";
     const pieces = this.style === "square" && params.num("pieces") > 1;

@@ -11,8 +11,9 @@ never shown.
 **Certificate.** The bridge speaks https only, with a certificate for its *bridge id*, not for its address, so checking the address
 always fails, and not checking at all would hand the key to anyone in the network who answers first. Sonara checks both things that
 can be checked: the certificate is signed by one of Signify's two authorities (:data:`ROOTS`), and it is for the bridge that was
-paired. Very old bridges signed theirs themselves: that one certificate is remembered when pairing and nothing else is accepted
-afterwards. Compare the bridge id with the one on the bottom of the bridge or in the Hue app when pairing.
+paired. Very old bridges signed theirs themselves, and so would somebody in between: such a certificate is shown to the
+administrator first, and only once they accept it is the bridge asked for a key. That one certificate is remembered and nothing
+else is accepted afterwards. Compare the bridge id with the one on the bottom of the bridge or in the Hue app when pairing.
 
 **Before and after.** There is no command for "remember this", so the state of every lamp is read before the first change and
 written back, lamp by lamp, at most ten a second. A lamp somebody switched off meanwhile stays off.
@@ -93,6 +94,16 @@ def bridge_id_of(der: bytes) -> str:
     return found
 
 
+def _same(pem: str, der: bytes) -> bool:
+    """Whether the certificate somebody accepted (PEM) is the one presented (DER)."""
+    if not pem:
+        return False
+    try:
+        return x509.load_pem_x509_certificate(pem.encode()) == x509.load_der_x509_certificate(der)
+    except ValueError:
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class Bridge:
     """``certificate``: PEM of the one certificate that is accepted; empty when Signify's authorities signed it."""
@@ -110,8 +121,10 @@ async def _http(
     )  # fmt: skip
 
 
-async def meet(address: network.Address) -> tuple[Bridge, network.Http]:
-    """Which bridge is at an address, checked as well as it can be before anything secret is said."""
+async def meet(address: network.Address, accepted: str = "") -> tuple[Bridge, network.Http]:
+    """Which bridge is at an address, checked as well as it can be before anything secret is said. ``accepted``: the PEM of a
+    certificate not signed by Signify that an administrator compared and accepted; without it such a bridge is refused with
+    ``certificate_unknown`` and ``details["pem"]`` to show, before it's asked for a key."""
     pinned = await asyncio.to_thread(network.pin, address, public=False)
     der = await network.certificate_of(address, pinned)
     bridge = Bridge(bridge_id_of(der))
@@ -122,8 +135,12 @@ async def meet(address: network.Address) -> tuple[Bridge, network.Http]:
         await http.close()
         if exc.code != "certificate_changed":
             raise
-        # not signed by Signify: a very old bridge, whose own certificate is remembered from now on
-        bridge = Bridge(bridge.id, network.to_pem(der))
+        # Not signed by Signify: a very old bridge, or somebody in between. Only the certificate somebody accepted goes on,
+        # and from then on it is the only one.
+        pem = network.to_pem(der)
+        if not _same(accepted, der):
+            raise LightError("certificate_unknown", {"pem": pem, "bridge_id": bridge.id}) from None
+        bridge = Bridge(bridge.id, pem)
         http = await _http(address, pinned, bridge)
         status, config = await http.ask("GET", "/api/config")
     if status != 200 or not isinstance(config, dict) or str(config.get("bridgeid", "")).lower() != bridge.id:
@@ -132,10 +149,10 @@ async def meet(address: network.Address) -> tuple[Bridge, network.Http]:
     return bridge, http
 
 
-async def pair(address: network.Address) -> tuple[Bridge, str | None]:
+async def pair(address: network.Address, accepted: str = "") -> tuple[Bridge, str | None]:
     """Ask for an application key. (bridge, key), or (bridge, None) while its button hasn't been pressed (it counts for 30
-    seconds)."""
-    bridge, http = await meet(address)
+    seconds). ``accepted``: as for :func:`meet`."""
+    bridge, http = await meet(address, accepted)
     try:
         status, answer = await http.ask("POST", "/api", {"devicetype": DEVICE_TYPE})
         http.good(status)

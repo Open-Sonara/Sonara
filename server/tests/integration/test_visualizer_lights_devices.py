@@ -213,6 +213,7 @@ def test_a_bridge_is_paired_with_its_button(
         "verified": True,
         "pairing": None,
         "error": None,
+        "certificate": None,
     }
     device.pressed = True
     done = api.post(f"{DEVICES}/pair", json={"address": ip})
@@ -257,19 +258,53 @@ def test_a_bridge_without_pairing_is_not_saved(api: ApiClient, lights_net: Net) 
 
 
 def test_a_bridge_nobody_vouches_for_says_so(api: ApiClient, lights_net: Net) -> None:
-    """Very old bridges made their own certificate. Somebody compares the id, and Sonara accepts no other from then on."""
+    """Very old bridges made their own certificate, and so would somebody in between. It's shown first, the bridge is asked for a
+    key only once somebody accepted it, and Sonara accepts no other from then on."""
     old = fakes.HueBridge()
-    answer = api.post(f"{DEVICES}/pair", json={"address": lights_net.add(old)}).json()
-    assert (answer["state"], answer["verified"], answer["bridge_id"]) == (
+    ip = lights_net.add(old)
+    answer = api.post(f"{DEVICES}/pair", json={"address": ip}).json()
+    assert (answer["state"], answer["verified"], answer["bridge_id"], answer["pairing"]) == (
+        "failed",
+        False,
+        old.bridge_id,
+        None,
+    )
+    assert answer["error"]["code"] == "certificate_unknown"
+    shown = answer["certificate"]
+    assert shown["fingerprint"] and shown["expires_at"] and "BEGIN CERTIFICATE" in shown["pem"]
+    assert old.said("POST", "/api") == []  # nothing that would give out a key
+    other = fakes.HueBridge("ecb5fafffe654321")
+    lights_net.add(other)
+    wrong = api.post(
+        f"{DEVICES}/pair", json={"address": ip, "certificate": network.to_pem(other.certificate)}
+    ).json()
+    assert (wrong["state"], wrong["error"]["code"]) == ("failed", "certificate_unknown")
+    assert old.said("POST", "/api") == []
+    answer = api.post(f"{DEVICES}/pair", json={"address": ip, "certificate": shown["pem"]}).json()
+    assert (answer["state"], answer["verified"], answer["bridge_id"], answer["certificate"]) == (
         "press_button",
         False,
         old.bridge_id,
+        None,
+    )
+    assert len(old.said("POST", "/api")) == 1
+    assert "certificate" in field_errors(
+        api.post(f"{DEVICES}/pair", json={"address": ip, "certificate": "not one"})
     )
 
 
 def test_something_else_at_the_address_is_not_paired(api: ApiClient, lights_net: Net) -> None:
     ip = lights_net.add(fakes.HueBridge(speaks_as="ecb5fafffe999999"))  # its certificate is another one's
     answer = api.post(f"{DEVICES}/pair", json={"address": ip}).json()
+    assert (answer["state"], answer["pairing"], answer["error"]["code"]) == (
+        "failed",
+        None,
+        "certificate_unknown",
+    )
+    # Even with its certificate accepted, it isn't the bridge it says it is.
+    answer = api.post(
+        f"{DEVICES}/pair", json={"address": ip, "certificate": answer["certificate"]["pem"]}
+    ).json()
     assert (answer["state"], answer["pairing"]) == ("failed", None)
     assert answer["error"]["code"] in ("certificate_other", "wrong_device")
 

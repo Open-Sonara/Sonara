@@ -4,8 +4,10 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  /** `/visualizer` (the foundation's first version: a list with favorites). */
+  /** `/visualizer`: the gallery (sections, search, filters, live previews), import, the community's presets. */
   presets: true,
-  collections: false,
-  rules: false,
+  /** `/visualizer/collections` and `/visualizer/collections/[id]`. */
+  collections: true,
+  /** `/visualizer/rules`. */
+  rules: true,
 };

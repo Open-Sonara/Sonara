@@ -14,6 +14,7 @@ import { safeStorage } from "@/lib/utils/safe-storage";
 import { VideoHandoff } from "@/lib/videos/handoff";
 import { watchCounter } from "@/lib/videos/plays";
 import { fileSurface, youtubeSurface } from "@/lib/videos/surfaces";
+import { releaseVideoPicture, setVideoPicture, type VideoService } from "@/lib/videos/video-picture";
 import { closeVideo, setVideoHandoff, setVideoHandoffSession, videoEnded } from "@/lib/videos/switch";
 import {
   captionPreferenceKey,
@@ -49,6 +50,16 @@ export function canHandOff(link: VideoLink): boolean {
 }
 
 /** YouTube's own player on the privacy-enhanced host; end and errors come back through its postMessage API. */
+/** Phase 44: an embedded player is on the page; the visualizer keeps beside it, never over it. */
+function useEmbedPicture(frame: React.RefObject<HTMLIFrameElement | null>, service: VideoService, shown: boolean) {
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || !shown) return;
+    setVideoPicture({ kind: "embed", service, element: el });
+    return () => releaseVideoPicture(el);
+  }, [frame, service, shown]);
+}
+
 function YouTubeFrame({ active, onTime, session }: { active: ActiveVideo; onTime: (t: number) => void; session: VideoHandoff | null }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const last = useRef<number | null>(null);
@@ -56,6 +67,7 @@ function YouTubeFrame({ active, onTime, session }: { active: ActiveVideo; onTime
   const playback = active.link.video.playback;
   // With a handoff it starts muted while the song plays on (the address doesn't change once the session is there).
   const src = playback.type === "youtube" ? youtubeEmbedUrl(playback.embed_url, active.startS, window.location.origin, { muted: Boolean(active.handoff) }) : null;
+  useEmbedPicture(frame, "YouTube", Boolean(src));
   useEffect(() => {
     if (!session) return;
     const yt = youtubeSurface((message) => frame.current?.contentWindow?.postMessage(message, YT_ORIGIN), (event) => session.event(event));
@@ -148,6 +160,7 @@ function EmbedFrame({ active, onTime }: { active: ActiveVideo; onTime: (t: numbe
     return () => window.removeEventListener("message", onMessage);
   }, [vimeo, onTime]);
   const service = vimeo ? "Vimeo" : "Dailymotion";
+  useEmbedPicture(frame, service, Boolean(src));
   if (!src) return <p className="p-6 text-sm text-white">This {service} link can’t be embedded.</p>;
   return (
     <iframe
@@ -238,6 +251,13 @@ function FileVideo({
     if (session) session.setSpeed(speed);
     else if (videoRef.current) videoRef.current.playbackRate = speed;
   }, [speed, videoRef, ready, session]);
+  // Phase 44: the visualizer may show this video in its picture (it only reads it).
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !ready) return;
+    setVideoPicture({ kind: "file", element: el });
+    return () => releaseVideoPicture(el);
+  }, [ready, videoRef]);
   // Phase 32: the handoff drives this element (a new one for each address, so its sound can be routed afresh).
   useEffect(() => {
     const el = videoRef.current;

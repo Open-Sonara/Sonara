@@ -10,6 +10,7 @@ import { PlayerBar } from "@/components/player/player-bar";
 import { QueueSync } from "@/components/player/queue-sync";
 import { ConnectBridge } from "@/components/connect/connect-bridge";
 import { VisualizerLiveBridge } from "@/components/visualizer/live-bridge";
+import { VizPlayerBridge } from "@/components/visualizer/player/viz-bridge";
 import { DesktopIntegration } from "@/components/desktop/desktop-integration";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
 import { AutoplayContinuation, RadioContinuation } from "@/components/discovery/radio";
@@ -56,7 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 /** Pages that use the whole width of the main area instead of the reading column: the workflow editor's canvas. */
 export function isWidePage(pathname: string): boolean {
-  return /^\/flow\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pathname);
+  return /^\/flow\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pathname) || /^\/visualizer\/edit\/[^/]+$/.test(pathname);
 }
 
 function Shell({ children }: { children: ReactNode }) {
@@ -108,6 +109,7 @@ function Shell({ children }: { children: ReactNode }) {
       <MiniPlayer className="md:hidden" />
       <MobileTabBar className="md:hidden" />
       <FullScreenPlayer />
+      <VizPlayerBridge />
       <PlaylistDialogs />
       <MetadataDialogs />
       <EqualizerDialog />

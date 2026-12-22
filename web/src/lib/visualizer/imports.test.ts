@@ -9,9 +9,13 @@ const files = readdirSync(root, { recursive: true, withFileTypes: true })
   .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
 const isTest = (file: string) => /\.test\.ts$|(^|\/)testing\.ts$/.test(file);
 const engine = files.filter((file) => !isTest(file));
-const text = (file: string) => readFileSync(path.join(root, file), "utf8");
+// Each file is read and stripped once: the tests below go over all of them several times.
+const texts = new Map<string, string>();
+const codes = new Map<string, string>();
+const once = (cache: Map<string, string>, file: string, make: () => string) => cache.get(file) ?? cache.set(file, make()).get(file)!;
+const text = (file: string) => once(texts, file, () => readFileSync(path.join(root, file), "utf8"));
 /** Without comments and the contents of template strings (GLSL). */
-const code = (file: string) => text(file).replace(/\/\*[\s\S]*?\*\/|(?<![:"'`])\/\/.*$/gm, "");
+const code = (file: string) => once(codes, file, () => text(file).replace(/\/\*[\s\S]*?\*\/|(?<![:"'`])\/\/.*$/gm, ""));
 
 interface Import {
   from: string;
@@ -27,7 +31,8 @@ function importsOf(file: string): Import[] {
   return found;
 }
 
-describe("the engine's files", () => {
+// Reading some hundred files can take longer than the default 5 s on a busy machine.
+describe("the engine's files", { timeout: 30_000 }, () => {
   it("are plain TypeScript", () => {
     expect(files.length).toBeGreaterThan(50);
     expect(files.filter((file) => !file.endsWith(".ts"))).toEqual([]);

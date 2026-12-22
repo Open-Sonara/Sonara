@@ -128,6 +128,7 @@ class _Walk:
     problems: dict[str, list[str]] = field(default_factory=dict)
     notes: list[Note] = field(default_factory=list)
     known_assets: set[str] | None = None  # ids of the pictures inside the file (assets="embedded")
+    named_assets: set[str] = field(default_factory=set)  # the stored pictures it names (assets="refs")
     code_bytes: int = 0
 
     def refuse(self, path: str, message: str) -> _Refused:
@@ -246,9 +247,17 @@ class _Walk:
                 raise self.refuse(path, f"there is no picture {ident!r} in this file")
             return f"asset:{ident}"
         try:
-            return f"asset:{uuid.UUID(ident)}"
+            ref = f"asset:{uuid.UUID(ident)}"
         except ValueError:
             raise self.refuse(path, "names a picture that isn't on this server") from None
+        # As many as a file may carry: every export and copy of the preset has to fit them.
+        most = self.catalog.limits["assets"]
+        if ref not in self.named_assets and len(self.named_assets) >= most:
+            raise self.refuse(
+                path, f"is one picture too many: a preset uses at most {most} pictures of its own"
+            )
+        self.named_assets.add(ref)
+        return ref
 
     def code(self, raw: Any, path: str) -> str:
         if raw is None:
