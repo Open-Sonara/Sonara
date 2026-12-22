@@ -18,10 +18,11 @@ import { useConnectStore } from "@/stores/connect-store";
 /** The look of U1's round buttons: in the view (theme colors) and in immersive (dark, over the picture). */
 export const ELSEWHERE_BUTTON = {
   view: "grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[state=open]:bg-accent data-[state=open]:text-foreground",
-  immersive: "grid size-10 shrink-0 place-items-center rounded-full bg-black/45 text-white outline-none backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:ring-2 focus-visible:ring-white min-[1920px]:size-12",
+  immersive: "grid size-9 shrink-0 place-items-center rounded-full bg-black/45 text-white outline-none backdrop-blur-sm transition-colors hover:bg-black/65 hover:text-white focus-visible:ring-2 focus-visible:ring-white min-[1920px]:size-12",
 } as const;
 
-export function OpenElsewhere({ place = "view", className }: { place?: keyof typeof ELSEWHERE_BUTTON; className?: string }) {
+/** `onOpenChange`: whether its popover is open (the immersive view keeps its controls up meanwhile). */
+export function OpenElsewhere({ place = "view", className, onOpenChange }: { place?: keyof typeof ELSEWHERE_BUTTON; className?: string; onOpenChange?: (open: boolean) => void }) {
   const settings = useVizSettings();
   const capabilities = useVizCapabilities();
   const deviceId = useConnectStore((s) => s.deviceId);
@@ -32,13 +33,18 @@ export function OpenElsewhere({ place = "view", className }: { place?: keyof typ
   const placing = win ? canPlace(win) : false;
   const open = async () => setOpened(win ? await openElsewhere(win, displayAddress(deviceId)) : "blocked");
   return (
-    <Popover onOpenChange={(next) => !next && setOpened(null)}>
+    <Popover
+      onOpenChange={(next) => {
+        if (!next) setOpened(null);
+        onOpenChange?.(next);
+      }}
+    >
       <PopoverTrigger asChild>
         <button type="button" aria-label="Open on another screen" className={cn(ELSEWHERE_BUTTON[place], className)} data-testid="viz-open-elsewhere">
-          <MonitorUp className={place === "immersive" ? "size-5" : "size-4"} aria-hidden />
+          <MonitorUp className={place === "immersive" ? "size-4 min-[1920px]:size-6" : "size-4"} aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="grid w-[min(20rem,calc(100vw-2rem))] gap-3 text-sm">
+      <PopoverContent side={place === "immersive" ? "top" : undefined} align="end" className="grid w-[min(20rem,calc(100vw-2rem))] gap-3 text-sm">
         <p className="font-medium">Open on another screen</p>
         {allowedByYou === false ? (
           <p className="text-muted-foreground">

@@ -15,6 +15,8 @@ import { useReducedMotion } from "@/lib/timemachine/motion";
 import { cn } from "@/lib/utils";
 import { VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
 import { openViz, useVizPlayer } from "@/lib/viz-app/player";
+import { LightsSwitch } from "../lights-switch";
+import { OpenElsewhere } from "../open-elsewhere";
 import { VizAdjust } from "./viz-adjust";
 import { retryShown, VizChip } from "./viz-chip";
 import { useVizKeys } from "./viz-controls";
@@ -149,7 +151,8 @@ export function VizView({ className }: { className?: string }) {
               <VizAdjust />
             </PopoverContent>
           </Popover>
-          {/* U5's "Open on another screen" and "Lights" go here. */}
+          <OpenElsewhere place="view" />
+          <LightsSwitch place="view" />
           <Popover open={infoOpen} onOpenChange={setInfoOpen}>
             <PopoverTrigger asChild>
               <button type="button" aria-label="About this picture" className={ICON_BUTTON} data-testid="viz-info-toggle">

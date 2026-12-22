@@ -17,7 +17,8 @@ import { useConnectStore } from "@/stores/connect-store";
 import { LightsMapping, LightsPower } from "./lights/lights-controls";
 import { ELSEWHERE_BUTTON } from "./open-elsewhere";
 
-export function LightsSwitch({ place = "view", className }: { place?: keyof typeof ELSEWHERE_BUTTON; className?: string }) {
+/** `onOpenChange`: whether its popover is open (the immersive view keeps its controls up meanwhile). */
+export function LightsSwitch({ place = "view", className, onOpenChange }: { place?: keyof typeof ELSEWHERE_BUTTON; className?: string; onOpenChange?: (open: boolean) => void }) {
   const capabilities = useVizCapabilities();
   const deviceId = useConnectStore((s) => s.deviceId);
   const offered = capabilities.data?.lights === true;
@@ -25,13 +26,13 @@ export function LightsSwitch({ place = "view", className }: { place?: keyof type
   if (!offered) return null;
   const on = lights.data?.session != null;
   return (
-    <Popover>
+    <Popover onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <button type="button" aria-label={on ? "Lights: on" : "Lights"} className={cn(ELSEWHERE_BUTTON[place], on && (place === "view" ? "text-brand" : "text-amber-200"), className)} data-testid="viz-lights">
-          <Lightbulb className={place === "immersive" ? "size-5" : "size-4"} aria-hidden />
+          <Lightbulb className={place === "immersive" ? "size-4 min-[1920px]:size-6" : "size-4"} aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="grid max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] gap-4 overflow-y-auto text-sm">
+      <PopoverContent side={place === "immersive" ? "top" : undefined} align="end" className="grid max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] gap-4 overflow-y-auto text-sm">
         {!lights.data ? (
           lights.isError ? (
             <ErrorState error={lights.error} title="Couldn’t load the lights" onRetry={() => void lights.refetch()} />
