@@ -24,6 +24,7 @@ import {
   type Envelope,
   type Message,
   type Mode,
+  type PerformanceInfo,
   type Report,
   type Stream,
   type WhyCode,
@@ -95,6 +96,8 @@ export interface SourceLink {
   /** What the picture here draws. `document` only for something that isn't saved. */
   setPreset(ref: string | null, controls?: Controls, document?: unknown): void;
   setPalette(colors: string[], source: string): void;
+  /** How the picture runs here; sent when it changes noticeably, at most every few seconds. */
+  setPerformance(performance: PerformanceInfo): void;
   setMode(mode: Mode): void;
   /** The player changed: say so now. */
   changed(): void;
@@ -115,6 +118,10 @@ const MAX_COMPANIONS = 5;
 /** Bytes waiting in the browser's socket: more, and frames are skipped (the newest goes when there's room). */
 const MAX_BUFFERED = 64 * 1024;
 const TICK_MS = 1000;
+/** Performance at most this often, unless the backend, the profile or the lowering changed. */
+const PERFORMANCE_EVERY_MS = 5000;
+/** Frames a second that change by less than this aren't news. */
+const PERFORMANCE_FPS_STEP = 5;
 
 interface Companion {
   name: string;
@@ -145,6 +152,8 @@ export function createSourceLink(options: SourceLinkOptions): SourceLink {
   let mode: Mode = "off";
   let preset: { ref: string | null; controls: Controls; document: unknown } | null = null;
   let palette: { colors: string[]; source: string } | null = null;
+  let runs: PerformanceInfo | null = null;
+  let runsAt = -Infinity;
   let hub: HubLike | null = null;
   let hubLoading = false;
   let subscription: ReturnType<HubLike["subscribe"]> | null = null;
@@ -177,6 +186,7 @@ export function createSourceLink(options: SourceLinkOptions): SourceLink {
       sendState(true);
       if (preset) socket.send({ type: "preset", ...preset });
       if (palette) socket.send({ type: "palette", ...palette });
+      if (runs) socket.send({ type: "performance", ...runs });
       sendCompanions();
     },
     onMessage: (message) => received(message),
@@ -506,6 +516,17 @@ export function createSourceLink(options: SourceLinkOptions): SourceLink {
       palette = next;
       safe(() => socket.send({ type: "palette", ...next }), false);
       if (companions.size) channel.post(null, deviceId(), { type: "palette", ...next });
+    },
+    setPerformance(next) {
+      if (stopped) return;
+      const now = perf();
+      const before = runs;
+      const kind = before && before.backend === next.backend && before.profile === next.profile && before.reduced === next.reduced;
+      const small = kind && Math.abs((next.fps ?? 0) - (before.fps ?? 0)) < PERFORMANCE_FPS_STEP && Math.abs((next.scale ?? 0) - (before.scale ?? 0)) < 0.05;
+      if (small || (kind && now - runsAt < PERFORMANCE_EVERY_MS)) return;
+      runs = { ...next };
+      runsAt = now;
+      safe(() => socket.send({ type: "performance", ...next }), false);
     },
     setMode(next) {
       if (stopped || next === mode) return;

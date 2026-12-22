@@ -331,6 +331,31 @@ describe("the player's live link", () => {
     expect(t.posted).toHaveLength(1);
   });
 
+  it("says how the picture runs when that changes noticeably, and again after a reconnect", () => {
+    const t = setup();
+    const runs = { fps: 60, frame_ms: 4.2, backend: "webgl2" as const, profile: "high", scale: 1, reduced: false };
+    t.link.setPerformance(runs);
+    t.link.wake();
+    const ws = t.server.open();
+    expect(ws.last("performance")).toEqual({ type: "performance", ...runs });
+    const count = () => ws.sent.filter((m) => m.type === "performance").length;
+    const before = count();
+    // A few frames more or less aren't news, also later.
+    t.link.setPerformance({ ...runs, fps: 57 });
+    t.time.advance(10_000);
+    t.link.setPerformance({ ...runs, fps: 58 });
+    expect(count()).toBe(before);
+    // Lowered quality is, at once.
+    t.link.setPerformance({ ...runs, fps: 40, reduced: true, profile: "balanced" });
+    expect(ws.last("performance")).toMatchObject({ fps: 40, reduced: true, profile: "balanced" });
+    // A bigger change in frames a second: at most every 5 s.
+    t.link.setPerformance({ ...runs, fps: 30, reduced: true, profile: "balanced" });
+    expect(count()).toBe(before + 1);
+    t.time.advance(5_000);
+    t.link.setPerformance({ ...runs, fps: 30, reduced: true, profile: "balanced" });
+    expect(ws.last("performance")).toMatchObject({ fps: 30 });
+  });
+
   it("stops: bye to displays here, socket closed, nothing more", () => {
     const t = setup();
     t.hello();

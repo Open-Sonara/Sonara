@@ -11,7 +11,7 @@ export const VERSION = 1;
 export const MAX_HZ = 30;
 
 export type Role = "source" | "display" | "overlay" | "reader";
-export const STREAMS = ["state", "preset", "palette", "levels", "bands", "beats", "waveform"] as const;
+export const STREAMS = ["state", "preset", "palette", "performance", "levels", "bands", "beats", "waveform"] as const;
 export type Stream = (typeof STREAMS)[number];
 /** What moves with the music; the rest comes when it changes. */
 export const ANALYSIS_STREAMS: readonly Stream[] = ["levels", "bands", "beats", "waveform"];
@@ -79,6 +79,19 @@ export interface PresetInfo {
 export interface PaletteInfo {
   colors: string[];
   source: string;
+}
+
+/** How the picture runs on a player (`visualizer.performance.updated`): numbers and codes only. */
+export interface PerformanceInfo {
+  fps: number | null;
+  frame_ms: number | null;
+  backend: "webgl2" | "canvas2d" | "lite" | null;
+  /** The quality profile it draws at (`battery` … `ultra`, `custom`). */
+  profile: string | null;
+  /** Pixels per CSS pixel. */
+  scale: number | null;
+  /** The device lowered the quality to keep up. */
+  reduced: boolean;
 }
 
 /** What the Displays page (or a workflow) tells a display. `follow` and `name` are already done on the server. */

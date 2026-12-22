@@ -36,7 +36,7 @@ import type { VizCommand, VizCommandResult } from "./commands";
 import { cachedDevice, keepDevice, type Measured, proposeProfile } from "./device";
 import { dress, wishesOf } from "./dress";
 import { pageHub } from "./hub";
-import { livePalette, livePreset, liveMode, liveReport, sharePageHub } from "./live/player";
+import { livePalette, livePerformance, livePreset, liveMode, liveReport, sharePageHub } from "./live/player";
 import type { Report } from "./live/protocol";
 import { stageFonts, stageLyrics } from "./media";
 import { type CoverColors, coverColors, paletteInputs, personPalette, themeColors } from "./palette";
@@ -601,6 +601,7 @@ export class PlayerSession {
   private tick(): void {
     quiet(() => {
       this.publishBasis();
+      this.publishPerformance();
       this.lookForAnalysis();
       this.turn(false);
       const now = performance.now();
@@ -608,6 +609,14 @@ export class PlayerSession {
       this.usageAt = now;
       if (this.usageSeconds >= 60) this.flushUsage();
     }, undefined);
+  }
+
+  /** How the picture runs, for whoever follows this device (`performance` on `/ws/visualizer`; the link sends changes only). */
+  private publishPerformance(): void {
+    const s = this.mode !== null ? this.stats() : null;
+    if (!s?.backend) return;
+    const profile = this.qualityKey ? this.qualityKey.split("|")[0] : null;
+    livePerformance({ fps: Math.round(s.fps), frame_ms: Math.round(s.frameMs * 10) / 10, backend: s.backend, profile, scale: Math.round(s.scale * 100) / 100, reduced: s.reduced });
   }
 
   // Choosing ------------------------------------------------------------------------------------------------------------

@@ -98,6 +98,9 @@ class FakeSource:
     ) -> None:
         self.hub.say(self.page, "preset", {"ref": ref, "controls": controls or {}, "document": document})
 
+    def performance(self, **values: Any) -> None:
+        self.hub.say(self.page, "performance", m.performance(values))
+
     def companions(self, *items: tuple[uuid.UUID, str]) -> None:
         self.hub.say(self.page, "companions", m.companions([{"id": str(i), "name": n} for i, n in items]))
 

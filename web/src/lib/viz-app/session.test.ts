@@ -80,7 +80,7 @@ const hub = vi.hoisted(() => ({
 }));
 vi.mock("./hub", () => ({ pageHub: async () => hub }));
 
-const live = vi.hoisted(() => ({ livePreset: vi.fn(), livePalette: vi.fn(), liveMode: vi.fn(), liveReport: vi.fn(), sharePageHub: vi.fn() }));
+const live = vi.hoisted(() => ({ livePreset: vi.fn(), livePalette: vi.fn(), livePerformance: vi.fn(), liveMode: vi.fn(), liveReport: vi.fn(), sharePageHub: vi.fn() }));
 vi.mock("./live/player", () => live);
 
 const server = vi.hoisted(() => ({

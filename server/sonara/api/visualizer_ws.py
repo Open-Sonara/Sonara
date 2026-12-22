@@ -250,7 +250,8 @@ class _Player(_Socket):
         assert who.device_id is not None
         self.conn = Page(who.user_id, who.device_id, asyncio.get_running_loop(), client=hello.client)
         self.handlers |= {"state": self._state, "preset": self._preset, "palette": self._palette,
-                          "companions": self._companions, "report": self._report}  # fmt: skip
+                          "performance": self._performance, "companions": self._companions,
+                          "report": self._report}  # fmt: skip
         self._reports: list[float] = []
         self._colored: tuple[str | None, float] = (None, 0.0)
 
@@ -296,6 +297,9 @@ class _Player(_Socket):
             self._colored = (palette["source"], now)
             payload = {"device_id": self.conn.device_id, "source": palette["source"]}
             await run_in_threadpool(tell, self.who.user_id, "visualizer.palette.changed", payload)
+
+    async def _performance(self, message: dict[str, Any]) -> None:
+        live.hub.say(self.conn, "performance", m.performance(message))
 
     async def _companions(self, message: dict[str, Any]) -> None:
         live.hub.say(self.conn, "companions", m.companions(message.get("items")))
@@ -421,7 +425,7 @@ class _Follower(_Socket):
         before = self.conn.streams
         self._apply()
         for stream, repeat in (("state", self.conn.repeat_state), ("preset", self.conn.on_preset),
-                               ("palette", self.conn.on_palette)):  # fmt: skip
+                               ("palette", self.conn.on_palette), ("performance", self.conn.on_performance)):  # fmt: skip
             if stream in self.conn.streams - before:
                 repeat()
 
