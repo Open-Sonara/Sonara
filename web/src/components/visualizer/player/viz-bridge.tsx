@@ -3,19 +3,23 @@
 /**
  * Sonara Visualizer (Phase 44): the player's picture on every page of the app. Takes workflows' commands (`onVizCommand`)
  * and `V`, closes the view with the full-screen player, and while a picture is open feeds the session with what plays:
- * the song, the next one, lyrics (only when the preset shows them), the person's and this device's settings (also when
- * another device changes them), the presets in the person's order, reduced motion and the theme.
+ * the song, the next ones, lyrics (only when the preset shows them), the song's music video, the person's and this
+ * device's settings (also when another device changes them), the presets in the person's order, reduced motion and the
+ * theme.
  *
  * Light: the engine comes with the session the first time somebody opens a picture; the layers are loaded then too.
  */
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
+import { canHandOff } from "@/components/videos/video-stage";
+import { useVideoLink } from "@/components/videos/video-toggle";
 import { tracksApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { isTypingTarget } from "@/lib/player/shortcuts";
 import { useReducedMotion } from "@/lib/timemachine/motion";
+import { useVizCapture } from "@/lib/viz-app/capture/open";
 import { provideStarter } from "@/lib/viz-app/center/start";
 import { onVizCommand } from "@/lib/viz-app/commands";
 import { chooseVizPreset, closeViz, loadVizSession, playVizCollection, toggleViz, useVizPlayer } from "@/lib/viz-app/player";
@@ -29,6 +33,7 @@ import { usePlayerPresets } from "./viz-presets";
 const VizImmersive = lazy(() => import("./viz-immersive").then((m) => ({ default: m.VizImmersive })));
 const VizAmbient = lazy(() => import("./viz-ambient").then((m) => ({ default: m.VizAmbient })));
 const VizConsentDialog = lazy(() => import("./viz-dialogs").then((m) => ({ default: m.VizConsentDialog })));
+const VizCaptureHost = lazy(() => import("@/components/visualizer/capture/capture-dialog").then((m) => ({ default: m.VizCaptureHost })));
 
 /** Dialogs, menus and fields that aren't the player's keep their keys. */
 function keyBelongsElsewhere(target: EventTarget | null): boolean {
@@ -49,6 +54,10 @@ function Bridge() {
   const hosts = useVizPlayer((s) => s.hosts);
   const consent = useVizPlayer((s) => s.consent);
   const { settings: device } = useVizDevice();
+  // "Save a picture or clip": loaded the first time somebody asks, then kept (it closes with its own animation).
+  const capturing = useVizCapture((s) => s.source !== null);
+  const [captureHost, setCaptureHost] = useState(false);
+  if (capturing && !captureHost) setCaptureHost(true);
   const openAs = device.open_as;
 
   // Workflows: answered as soon as it's decided; while the Visualizer is off on this device, "off".
@@ -83,6 +92,33 @@ function Bridge() {
     return () => window.removeEventListener("keydown", onKey);
   }, [openAs]);
 
+  // "Save a picture or clip" has no button of its own to go back to: the keyboard's focus returns to what opened it.
+  useEffect(() => {
+    let opener: HTMLElement | null = null;
+    const timers: number[] = [];
+    const stop = useVizCapture.subscribe((s, prev) => {
+      if (s.source && !prev.source) opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+      if (s.source || !prev.source || !opener) return;
+      const el = opener;
+      opener = null;
+      // Only while the keyboard's focus is still in the closing dialog or lost; never away from where somebody went since.
+      const was = document.activeElement;
+      const closing = was && was !== document.body ? was.closest("[role=dialog]") : null;
+      const home = el.closest("[role=dialog]");
+      const back = () => {
+        const active = document.activeElement;
+        const lost = !active || active === document.body || (closing !== null && closing !== home && closing.contains(active));
+        if (el.isConnected && lost) el.focus();
+      };
+      // Once now, and once more when the dialog's closing is over.
+      timers.push(window.setTimeout(back, 0), window.setTimeout(back, 400));
+    });
+    return () => {
+      stop();
+      for (const t of timers) clearTimeout(t);
+    };
+  }, []);
+
   // Closing the full-screen player closes the view in it.
   useEffect(
     () =>
@@ -99,6 +135,7 @@ function Bridge() {
         {mode === "immersive" && <VizImmersive />}
         {mode === "ambient" && <VizAmbient />}
         {consent && <VizConsentDialog />}
+        {captureHost && <VizCaptureHost />}
       </Suspense>
     </>
   );
@@ -127,6 +164,8 @@ function Feeder() {
   const { track, remote } = useDisplayedTrack();
   const context = usePlayerStore((s) => s.context);
   const upNext = usePlayerStore((s) => selectUpNext(s)[0]?.track ?? null);
+  // The songs after this one (their visualizer timelines are asked for ahead): a string, so the store's updates don't count.
+  const upcomingKey = usePlayerStore((s) => (s.index >= 0 ? s.queue.slice(s.index + 1, s.index + 50).map((e) => e.track.id).join(",") : ""));
   const wantsLyrics = useVizPlayer((s) => s.wantsLyrics);
   const trackId = track?.id ?? "";
   const lyrics = useQuery({
@@ -144,6 +183,20 @@ function Feeder() {
   const themeKey = useThemeKey();
   const next = useMemo(() => (upNext ? { title: upNext.title, artist: upNext.artists.map((a) => a.name).join(", ") } : null), [upNext]);
   const remoteDevice = useMemo(() => (remote ? { id: remote.id, name: remote.name } : null), [remote]);
+  const elsewhere = remote !== null;
+  const upcoming = useMemo(() => (elsewhere || !upcomingKey ? [] : upcomingKey.split(",")), [elsewhere, upcomingKey]);
+  // The song's music video, for a rule that shows it instead: only where it can take over while the song plays on.
+  const { trackId: videoTrackId, link: videoLink } = useVideoLink();
+  const video = useMemo(() => {
+    if (elsewhere || !videoTrackId || !videoLink) return null;
+    let handoff = false;
+    try {
+      handoff = canHandOff(videoLink);
+    } catch {
+      // Then the rule leaves the picture as it is.
+    }
+    return { trackId: videoTrackId, link: videoLink, handoff };
+  }, [elsewhere, videoTrackId, videoLink]);
 
   const inputs = {
     userId: user?.id ?? null,
@@ -159,6 +212,8 @@ function Feeder() {
     lyrics: lyrics.data ?? null,
     lyricsPrefs,
     presets,
+    upcoming,
+    video,
     reducedMotion,
     themeKey,
   };

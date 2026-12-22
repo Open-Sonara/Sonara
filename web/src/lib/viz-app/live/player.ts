@@ -16,7 +16,7 @@ import { useConnectStore } from "@/stores/connect-store";
 import { effectiveSpeed, usePlaybackSettings } from "@/stores/playback-settings-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { startDoorbell, type Doorbell } from "./doorbell";
-import type { Controls, Mode, Report, WhyCode, WireTrack } from "./protocol";
+import type { Controls, Mode, PerformanceInfo, Report, WhyCode, WireTrack } from "./protocol";
 import type { HubLike, SourceLink } from "./source-link";
 
 const REPORT_PATH = "/visualizer/sessions/report";
@@ -100,6 +100,15 @@ export function liveMode(mode: Mode): void {
   picture.mode = mode;
   try {
     link?.setMode(mode);
+  } catch {
+    // never back into the picture
+  }
+}
+
+/** How the picture runs here, for whoever follows this device. Only over the socket: nobody waits for it otherwise. */
+export function livePerformance(performance: PerformanceInfo): void {
+  try {
+    link?.setPerformance(performance);
   } catch {
     // never back into the picture
   }

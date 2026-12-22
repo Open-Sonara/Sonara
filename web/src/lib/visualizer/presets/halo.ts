@@ -7,8 +7,8 @@ export default definePreset({
   tags: ["cover", "spectrum", "circle"],
   palette: { source: "artwork", colors: ["#ff9a76", "#ff5c8a", "#a05cff", "#5c8aff"], background: "#0c0812", text: "#fff4f7" },
   layers: [
-    { id: "room", type: "backdrop", params: { blur: 0.85, brightness: 0.24, flow: 0.6, drift: 0.5, vignette: 0.6, react: 0.5 } },
-    { id: "cover", type: "artwork", transform: { y: 0.12 }, params: { style: "circle", size: 0.52, turn: 3, ring: "bars", ring_length: 0.6, glow: 0.8, tilt: 0.2, pulse: 0.45, change: "flip", ring_colors: [{ at: 0, color: "palette:0" }, { at: 0.5, color: "palette:1" }, { at: 1, color: "palette:2" }] } },
+    { id: "room", type: "backdrop", params: { blur: 0.85, brightness: 0.24, flow: 0.6, drift: 0.5, parallax: 0.6, vignette: 0.6, react: 0.5 } },
+    { id: "cover", type: "artwork", transform: { y: 0.12 }, params: { style: "circle", size: 0.52, turn: 3, ring: "bars", ring_length: 0.6, glow: 0.8, tilt: 0.2, parallax: 0.5, pulse: 0.45, change: "flip", ring_colors: [{ at: 0, color: "palette:0" }, { at: 0.5, color: "palette:1" }, { at: 1, color: "palette:2" }] } },
     { id: "song", type: "track-info", params: { place: "bottom", size: 0.042, album: false } },
   ],
   controls: [

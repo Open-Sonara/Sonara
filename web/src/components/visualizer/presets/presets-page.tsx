@@ -7,7 +7,7 @@
  * or opens it up close while there is none. `?preset=<ref>` (search, pins, templates) shows that preset first;
  * `?view=community` lists the registry's.
  */
-import { FileUp, SearchX, Waves, X } from "lucide-react";
+import { FileUp, Plus, SearchX, Waves, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/component
 import { isApiError } from "@/lib/api/errors";
 import { filtering, filterSearch, findPreset, type GalleryFilters, hiddenCategories, kinds, matches, readFilters, shelves, sorted } from "@/lib/viz-app/center/gallery";
 import { useCanStart, useGallery } from "@/lib/viz-app/center/hooks";
+import { newPresetHref } from "@/lib/viz-app/editor/links";
 import { startPreset } from "@/lib/viz-app/center/start";
 import type { GalleryPreset } from "@/lib/viz-app/center/types";
 import { readPresetRef, VIZ_HOME, VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
@@ -191,6 +192,14 @@ export function PresetsPage() {
             {community && (
               <Button variant="ghost" asChild>
                 <Link href={VIZ_HOME}>All presets</Link>
+              </Button>
+            )}
+            {canEdit && vizBuilt("editor") && !community && (
+              <Button variant="outline" asChild>
+                <Link href={newPresetHref()} data-testid="viz-new-preset">
+                  <Plus aria-hidden />
+                  New preset
+                </Link>
               </Button>
             )}
             {canEdit && (

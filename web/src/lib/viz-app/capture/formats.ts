@@ -13,6 +13,13 @@ export const MAX_CLIP_SIDE = 3840;
 export const MAX_CLIP_SECONDS = 60;
 export const CLIP_LENGTHS = [5, 10, 15, 30, 60] as const;
 export const CLIP_RATES = [24, 30, 60] as const;
+/** How much detail a clip keeps: bits per pixel and frame. Smaller files lose fine detail in fast movement first. */
+export const CLIP_QUALITIES = [
+  { id: "small", label: "Smaller file", bits: 0.05 },
+  { id: "standard", label: "Standard", bits: 0.1 },
+  { id: "high", label: "High", bits: 0.2 },
+] as const;
+export type ClipQuality = (typeof CLIP_QUALITIES)[number]["id"];
 const MIN_SIDE = 16;
 
 export interface SizeChoice {
@@ -139,14 +146,15 @@ export function recordedAs(mimeType: string, asked: ClipFormat): { extension: "m
   return { extension, transparent, changed };
 }
 
-/** Bits a second for a clip: about 0.1 bit per pixel and frame, within 2–40 Mbit/s. */
-export function clipBitrate(width: number, height: number, fps: number): number {
-  return Math.round(Math.max(2_000_000, Math.min(40_000_000, width * height * fps * 0.1)));
+/** Bits a second for a clip: the quality's bits per pixel and frame (0.1 for standard), within 1–60 Mbit/s. */
+export function clipBitrate(width: number, height: number, fps: number, quality: ClipQuality = "standard"): number {
+  const bits = CLIP_QUALITIES.find((q) => q.id === quality)?.bits ?? 0.1;
+  return Math.round(Math.max(1_000_000, Math.min(60_000_000, width * height * fps * bits)));
 }
 
 /** Bytes a clip takes in memory until it is saved. */
-export function clipBytes(width: number, height: number, fps: number, seconds: number): number {
-  return Math.round((clipBitrate(width, height, fps) / 8) * seconds * 1.1);
+export function clipBytes(width: number, height: number, fps: number, seconds: number, quality: ClipQuality = "standard"): number {
+  return Math.round((clipBitrate(width, height, fps, quality) / 8) * seconds * 1.1);
 }
 
 /**

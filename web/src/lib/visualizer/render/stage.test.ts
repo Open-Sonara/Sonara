@@ -21,6 +21,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const bench of benches) bench.stage.dispose();
   benches = [];
+  // Every draw had the frame's numbers bound: a driver refuses one without (and Chromium says so in the console).
+  for (const { unbound } of canvases.gl) expect(unbound).toBe(0);
   canvases.restore();
   vi.useRealTimers();
 });
@@ -110,19 +112,32 @@ describe("every built-in preset", () => {
   it("changes from one to the next without leaving anything", async () => {
     const b = bench();
     const docs = await Promise.all(BUILTIN.map((entry) => loadBuiltin(entry.id)));
-    for (const preset of [...docs, ...docs]) {
-      await b.stage.show(preset, { transition: { type: "crossfade", duration: 0.5 } });
-      b.frames(12);
-    }
-    b.frames(60);
-    const { objects } = b.stage.stats();
-    expect(objects).toBeLessThan(120);
+    const round = async () => {
+      for (const preset of docs) {
+        await b.stage.show(preset, { transition: { type: "crossfade", duration: 0.5 } });
+        b.frames(12);
+      }
+      b.frames(60);
+      return b.stage.stats().objects;
+    };
+    // The second time round nothing more is left than the first: what stays is the last preset's and the stage's own.
+    const first = await round();
+    expect(await round()).toBeLessThanOrEqual(first);
+    expect(first).toBeLessThan(150);
     b.stage.dispose();
     expect([...canvases.gl[0].alive]).toEqual([]);
   });
 });
 
 describe("the stage", () => {
+  it("binds the frame's numbers for the last pass also when no layer draws (a driver refuses the draw otherwise)", async () => {
+    const b = bench({ backend: "webgl2" });
+    await b.stage.show(doc([{ id: "g", type: "gradient", opacity: 0 }]));
+    b.frames(5);
+    expect(canvases.gl[0].draws).toBeGreaterThan(0);
+    expect(canvases.gl[0].unbound).toBe(0);
+  });
+
   it("keeps what is on screen when a preset can't be shown, and says why", async () => {
     const { lookup, seen } = probe();
     const b = bench({ lookup });

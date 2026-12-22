@@ -84,6 +84,7 @@ function Content({ children }: { children: ReactNode }) {
 
 export function VisualizerCenterShell({ children }: { children: ReactNode }) {
   const user = useCurrentUser();
+  const pathname = usePathname();
   const allowed = canUseVisualizer(user);
   const settings = useVizSettings(allowed);
   const on = vizIsOn(settings.data) === true;
@@ -92,6 +93,13 @@ export function VisualizerCenterShell({ children }: { children: ReactNode }) {
     return (
       <div className="pt-4 md:pt-6">
         <VisualizerAccessNeeded />
+      </div>
+    );
+  // The preset editor is a wide page of its own: no title or list of pages around it.
+  if (activeVizPage(pathname)?.key === "editor")
+    return (
+      <div className="grid min-w-0 pt-3 md:pt-4" data-testid="viz-shell">
+        <Content>{children}</Content>
       </div>
     );
   // While it's off only the page with the switch works.

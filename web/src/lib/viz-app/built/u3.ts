@@ -5,5 +5,5 @@
  */
 export const BUILT = {
   /** `/visualizer/edit/[ref]`, pictures in presets included. */
-  editor: false,
+  editor: true,
 };

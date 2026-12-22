@@ -52,8 +52,10 @@ export interface PickAnswer {
   palette_from: "rule" | "blend" | "theme" | null;
   intensity: number | null;
   brightness: number | null;
+  /** `video`: the song's music video when it has one; `ambient`: the calm, dim picture. */
   mode: "video" | "ambient" | null;
-  transition: { type: string; duration: number } | null;
+  /** One of the engine's transitions by name (a rule's or the theme's); its length is the catalog's. */
+  transition: string | null;
   skipped: { by: string; reason: "missing" | "category" | "strong" | "empty" | string; name: string | null; ref: PresetRef | null; rule_id: UUID | null }[];
 }
 
@@ -74,6 +76,10 @@ export interface ResolvedCollection {
   items: ResolvedItem[];
   skipped: { ref: PresetRef; name: string | null; reason: string }[];
 }
+
+/** What plays, as `GET /palette` asks for its cover's colors. */
+export type PaletteContext = "album" | "artist" | "playlist" | "collection" | "blend";
+export const PALETTE_CONTEXTS: readonly string[] = ["album", "artist", "playlist", "collection", "blend"];
 
 /** `GET /analysis` while it's being made, or when the file can't be reached now. */
 export interface AnalysisPending {
@@ -98,6 +104,9 @@ export const playerApi = {
   /** One item per track asked, in that order; songs the person can't see are left out. */
   palettes: (trackIds: readonly UUID[], signal?: AbortSignal) =>
     api.get<{ items: (CoverColors & { kind: string; id: UUID })[] }>(`${VIZ_API}/palette`, { query: { track_id: trackIds }, signal }),
+  /** The colors of what plays: the cover of an album, artist, playlist, collection or Blend (one item, or none). */
+  contextPalette: (kind: PaletteContext, id: UUID, signal?: AbortSignal) =>
+    api.get<{ items: (CoverColors & { kind: string; id: UUID })[] }>(`${VIZ_API}/palette`, { query: { [`${kind}_id`]: id }, signal }),
   /** The stored analysis (200) or `AnalysisPending` (202). */
   analysis: (trackId: UUID, signal?: AbortSignal) => api.get<unknown>(`${VIZ_API}/analysis`, { query: { track_id: trackId }, signal }),
   resolved: (id: UUID, deviceId: UUID | null) => api.get<ResolvedCollection>(`${VIZ_API}/collections/${id}/resolved`, { query: { device_id: deviceId ?? undefined } }),

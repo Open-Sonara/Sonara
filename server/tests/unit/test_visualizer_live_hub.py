@@ -181,6 +181,24 @@ def test_a_screen_gets_everything_once(hub: Hub) -> None:
     assert [s["session"] for s in by["sessions"]["items"]] == [str(PC), str(PHONE)]
 
 
+def test_how_the_picture_runs_reaches_who_asks_for_it(hub: Hub) -> None:
+    source = FakeSource(ME, PC, hub)
+    source.state(uuid.UUID(TRACK))
+    source.performance(fps=31, frame_ms=12, backend="canvas2d", profile="low", scale=0.5, reduced=True)
+    screen = display(hub)
+    look(screen)
+    by = {message["type"]: message for message in sent(screen)}
+    assert by["performance"] == {"type": "performance", "fps": 31, "frame_ms": 12, "backend": "canvas2d",
+                                 "profile": "low", "scale": 0.5, "reduced": True}  # fmt: skip
+    source.performance(fps=60, backend="webgl2", profile="high")
+    assert [s["fps"] for s in sent(screen) if s["type"] == "performance"] == [60]
+    # Somebody who didn't ask for it doesn't get it.
+    program = display(hub, role=m.READER, streams=frozenset({"state", "beats"}))
+    look(program)
+    source.performance(fps=45)
+    assert "performance" not in kinds(sent(program))
+
+
 def test_it_follows_whatever_plays_and_changes_over(hub: Hub, world: Fake) -> None:
     pc, phone = FakeSource(ME, PC, hub), FakeSource(ME, PHONE, hub)
     screen = display(hub)

@@ -22,7 +22,7 @@ import { captureSize, toPng, type CaptureOptions } from "./capture";
 import type { Compositor, Drawing, FrameInput } from "./compositor";
 import { analysisOf, pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
 import { easeFlow, NothingToShow, SceneRun, type StepInput } from "./run";
-import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, seenByOthers, type SafetySettings } from "./safety";
+import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, seenByOthers, type SafetySettings } from "./safety-settings";
 import { type Ticker, type Ticking, windowTicker } from "./ticker";
 import type { Pointer, Size, StageMedia, StageProblem, TransitionModule } from "./types";
 import { LONG_FRAME_S, Watchdog } from "./watchdog";

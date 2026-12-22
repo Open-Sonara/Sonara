@@ -11,7 +11,7 @@
  */
 import type { AnalysisHub, Backend, PaletteSpec, PresetDocument, SafetySettings, Stage, StageMedia, TimelineDocument } from "@/lib/visualizer";
 import type { PaletteInputs } from "@/lib/visualizer/scene/palette";
-import { type ClipFormat, clipBitrate, type Includes, recordedAs, withoutFor } from "./formats";
+import { type ClipFormat, type ClipQuality, clipBitrate, type Includes, recordedAs, withoutFor } from "./formats";
 
 /** What a page with a picture lends the capture dialog. */
 export interface CaptureSource {
@@ -175,6 +175,8 @@ export interface ClipOptions {
   width: number;
   height: number;
   fps: number;
+  /** Standard when left out. */
+  quality?: ClipQuality;
   seconds: number;
   format: ClipFormat;
   transparent: boolean;
@@ -215,7 +217,7 @@ export async function recordClip(source: CaptureSource, options: ClipOptions): P
     }
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(stream, { mimeType: options.format.mime, videoBitsPerSecond: clipBitrate(options.width, options.height, options.fps) });
+      recorder = new MediaRecorder(stream, { mimeType: options.format.mime, videoBitsPerSecond: clipBitrate(options.width, options.height, options.fps, options.quality) });
     } catch {
       throw new CaptureError(`This browser can’t record ${options.format.label} after all. Choose another format.`);
     }

@@ -218,6 +218,9 @@ export class GlCompositor implements Compositor {
     const { context, scope, contents } = this;
     const { pool, shared } = context;
     run.uniforms!.write(run.ctx, shared, input.safety.intensity);
+    // Bound before anything is drawn, whether a layer draws or not: every program has the block, the last pass too,
+    // and a driver refuses a draw without its buffer (one that went with a closed scene or a shader's trial included).
+    run.uniforms!.bind(shared);
     let picture = pool.take(width, height);
     const ground = run.live.background.color("color");
     if (input.transparent) scope.clear(picture);

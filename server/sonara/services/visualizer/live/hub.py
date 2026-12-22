@@ -43,7 +43,9 @@ CONTROL = "viz:control"
 ASK_AGAIN_S = 15.0
 AWAY_S = 20.0  # a player that isn't heard of for this long doesn't play any more
 # of these only the newest counts: a new one takes the place of one that is still waiting
-_NEWEST = frozenset({"state", "preset", "palette", "session", "sessions", "wanted", "overlay", "subscribed"})
+_NEWEST = frozenset(
+    {"state", "preset", "palette", "performance", "session", "sessions", "wanted", "overlay", "subscribed"}
+)
 _MAX_WAITING = 32
 
 Key = tuple[uuid.UUID, uuid.UUID]  # (person, device)
@@ -331,6 +333,7 @@ class Follower:
     def on_state(self) -> None: ...
     def on_palette(self) -> None: ...
     def on_preset(self) -> None: ...
+    def on_performance(self) -> None: ...
 
 
 class Receiver(Follower, Connection):
@@ -390,6 +393,7 @@ class Receiver(Follower, Connection):
         self.on_state()
         self.on_preset()
         self.on_palette()
+        self.on_performance()
 
     def on_sessions(self, items: list[dict[str, Any]]) -> None:
         if self.role != m.OVERLAY and items != self._sessions:
@@ -421,6 +425,7 @@ class Receiver(Follower, Connection):
         if self.allowed and not before:
             self.on_preset()
             self.on_palette()
+            self.on_performance()
         return before != self.allowed
 
     def repeat_state(self) -> None:
@@ -443,6 +448,11 @@ class Receiver(Follower, Connection):
         palette = self.player.palette if self.player is not None else None
         if "palette" in self.streams and self.allowed and palette is not None:
             self.send({"type": "palette", **palette})
+
+    def on_performance(self) -> None:
+        performance = self.player.performance if self.player is not None else None
+        if "performance" in self.streams and self.allowed and performance is not None:
+            self.send({"type": "performance", **performance})
 
     def on_preset(self) -> None:
         preset = self.player.preset if self.player is not None else None
@@ -537,7 +547,7 @@ class Tap(Follower):
         self._lost = None if self.player is not None else _mono()
         self._tell()
 
-    on_state = on_palette = on_preset = _tell
+    on_state = on_palette = on_preset = on_performance = _tell
 
     @property
     def session(self) -> uuid.UUID | None:
@@ -639,6 +649,7 @@ class Player:
         self.connect: dict[str, Any] | None = None  # what it told Sonara Connect
         self.palette: dict[str, Any] | None = None
         self.preset: dict[str, Any] | None = None
+        self.performance: dict[str, Any] | None = None  # how the picture runs there
         self.companions: list[dict[str, Any]] = []
         self.frame: Frame | None = None
         self.seen = _mono()
@@ -798,7 +809,7 @@ class Hub:
             follower.on_frame(frame)
 
     def say(self, page: Page, kind: str, value: Any) -> None:
-        """``state``, ``palette``, ``preset`` or ``companions`` of a player, already read (``messages``)."""
+        """``state``, ``palette``, ``preset``, ``performance`` or ``companions`` of a player, already read (``messages``)."""
         player = page.player
         if player is None or player.page is not page:
             return
@@ -823,7 +834,7 @@ class Hub:
         player.seen = _mono()
         if kind == "state":
             player.said = value
-        elif kind in ("palette", "preset", "companions"):
+        elif kind in ("palette", "preset", "performance", "companions"):
             setattr(player, kind, value)
         for follower in player.followers:
             if kind == "state":
@@ -832,6 +843,8 @@ class Hub:
                 follower.on_palette()
             elif kind == "preset":
                 follower.on_preset()
+            elif kind == "performance":
+                follower.on_performance()
 
     # --- followers --------------------------------------------------------------------------------------------------------
 
@@ -1039,6 +1052,7 @@ class Hub:
             ):
                 player.said, player.palette = said, record.get("palette")
                 player.preset, player.companions = record.get("preset"), record.get("companions") or []
+                player.performance = record.get("performance")
             elif record is None:
                 player.said, player.companions = None, []
         if player.live or player.device_id in world.online:
@@ -1342,7 +1356,8 @@ class Hub:
         if page is None:
             return
         value = {"conn": page.conn, "at": m.now_ms(), "since": page.since, "client": page.client, "state": player.said,
-                 "palette": player.palette, "preset": player.preset, "companions": player.companions}  # fmt: skip
+                 "palette": player.palette, "preset": player.preset, "performance": player.performance,
+                 "companions": player.companions}  # fmt: skip
         self._transport.put(
             self._live_key(player.user_id), str(player.device_id), m.dumps(value), m.TTL_S * 2
         )

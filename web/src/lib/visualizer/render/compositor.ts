@@ -4,7 +4,7 @@ import type { Backend } from "../scene/types";
 import type { GlContext } from "./gl/context";
 import type { QualitySettings } from "./quality";
 import type { RunLayer, SceneRun, Surface } from "./run";
-import type { SafetySettings } from "./safety";
+import type { SafetySettings } from "./safety-settings";
 import type { StageMedia, TransitionModule } from "./types";
 
 export interface FrameInput {

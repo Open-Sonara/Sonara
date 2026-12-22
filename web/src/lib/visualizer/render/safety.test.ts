@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { fakeCanvases, StageBench } from "./testing";
-import { cellsOf, cleanSafety, DEFAULT_SAFETY, FLASH, FlashLimiter, GRID_H, GRID_W, redSignal, seenByOthers, type FlashingChoice } from "./safety";
+import { cellsOf, cleanSafety, DEFAULT_SAFETY, FLASH, FlashLimiter, GRID_H, GRID_W, PARTS, redSignal, seenByOthers, SUB_H, SUB_W, type FlashingChoice } from "./safety";
 
 const CELLS = GRID_W * GRID_H;
+const SUBS = SUB_W * SUB_H;
 type Rgb = [number, number, number];
 const gray = (v: number): Rgb => [v, v, v];
 const light = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+
+/** Fills the limiter's parts with one color per cell. */
+function paint(parts: Float32Array, color: (x: number, y: number) => Rgb): Float32Array {
+  for (let y = 0; y < GRID_H; y += 1)
+    for (let x = 0; x < GRID_W; x += 1) {
+      const c = color(x, y);
+      for (let j = y * PARTS; j < (y + 1) * PARTS; j += 1)
+        for (let i = x * PARTS; i < (x + 1) * PARTS; i += 1) for (let p = 0; p < 3; p += 1) parts[p * SUBS + j * SUB_W + i] = c[p];
+    }
+  return parts;
+}
 
 /**
  * Runs a color over time through the limiter, on a part of the picture, and mixes as the picture would be mixed;
@@ -15,6 +27,7 @@ const light = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) *
 function look(color: (t: number) => Rgb, options: { seconds?: number; fps?: number; mode?: FlashingChoice; inside?: (x: number, y: number) => boolean; screen?: boolean } = {}) {
   const { seconds = 6, fps = 60, mode = "standard", inside = () => true, screen = false } = options;
   const limiter = new FlashLimiter(screen);
+  const parts = new Float32Array(SUBS * 3);
   const cells = new Float32Array(CELLS * 3);
   const outs = new Float32Array(CELLS * 3);
   const shown: number[] = [];
@@ -29,7 +42,7 @@ function look(color: (t: number) => Rgb, options: { seconds?: number; fps?: numb
     for (let y = 0; y < GRID_H; y += 1)
       for (let x = 0; x < GRID_W; x += 1) for (let p = 0; p < 3; p += 1) cells[p * CELLS + y * GRID_W + x] = inside(x, y) ? c[p] : 0.1;
     if (i === 0) outs.set(cells);
-    limiter.step(cells, 1 / fps, mode);
+    limiter.step(paint(parts, (x, y) => (inside(x, y) ? c : gray(0.1))), 1 / fps, mode);
     let sum = 0;
     let count = 0;
     for (let c = 0; c < CELLS; c += 1) {
@@ -74,7 +87,46 @@ function flashes(shown: number[], fps = 60, red = false): number {
 
 const blink = (hz: number, low = 0, high = 1) => (t: number) => ((t * hz) % 1 < 0.5 ? high : low);
 
-describe("flash limiter", () => {
+/**
+ * A gray picture given part by part (`value(t, x, y)`, x and y in parts), mixed as the picture would be: the most the
+ * limiter kept, and the mean luminance shown, over the whole picture or `inside` (in parts).
+ */
+function pattern(value: (t: number, x: number, y: number) => number, options: { seconds?: number; inside?: (x: number, y: number) => boolean } = {}) {
+  const { seconds = 4, inside = () => true } = options;
+  const fps = 60;
+  const limiter = new FlashLimiter();
+  const parts = new Float32Array(SUBS * 3);
+  const out = new Float32Array(SUBS);
+  const mean: number[] = [];
+  let kept = 0;
+  for (let f = 0; f < seconds * fps; f += 1) {
+    for (let y = 0; y < SUB_H; y += 1)
+      for (let x = 0; x < SUB_W; x += 1) {
+        const k = y * SUB_W + x;
+        parts[k] = parts[SUBS + k] = parts[2 * SUBS + k] = value(f / fps, x, y);
+      }
+    limiter.step(parts, 1 / fps, "standard");
+    let sum = 0;
+    let n = 0;
+    for (let y = 0; y < SUB_H; y += 1)
+      for (let x = 0; x < SUB_W; x += 1) {
+        const k = y * SUB_W + x;
+        const keep = f === 0 ? 0 : limiter.keep[Math.floor(y / PARTS) * GRID_W + Math.floor(x / PARTS)];
+        kept = Math.max(kept, keep);
+        out[k] = parts[k] + (out[k] - parts[k]) * keep;
+        if (!inside(x, y)) continue;
+        sum += out[k];
+        n += 1;
+      }
+    mean.push(sum / n);
+  }
+  return { kept, mean };
+}
+/** Lines `width` parts wide every `every` parts, `at` parts on. */
+const line = (p: number, at: number, every: number, width: number) => (((p - at) % every) + every) % every < width;
+
+// Each test runs the limiter's model over seconds of picture: about 2 s on its own, longer on a busy machine.
+describe("flash limiter", { timeout: 30_000 }, () => {
   it.each([4, 6, 10, 15, 25])("holds a picture that flashes %i times a second under three", (hz) => {
     for (const fps of [30, 60, 144]) expect(flashes(run(blink(hz), { fps }).shown, fps)).toBeLessThanOrEqual(3);
     // After the first second nearly nothing is left of it.
@@ -124,11 +176,10 @@ describe("flash limiter", () => {
 
   it("holds the edge of a held area as firmly as its inside: the picture reads the cells smoothly scaled up", () => {
     const limiter = new FlashLimiter();
-    const cells = new Float32Array(CELLS * 3);
+    const parts = new Float32Array(SUBS * 3);
     for (let i = 0; i < 114; i += 1) {
       const on = Math.floor(i / 6) % 2 === 0 ? 1 : 0;
-      for (let y = 0; y < GRID_H; y += 1) for (let x = 0; x < GRID_W; x += 1) for (let p = 0; p < 3; p += 1) cells[p * CELLS + y * GRID_W + x] = x < 16 && y < 9 ? on : 0;
-      limiter.step(cells, 1 / 60, "standard");
+      limiter.step(paint(parts, (x, y) => gray(x < 16 && y < 9 ? on : 0)), 1 / 60, "standard");
     }
     // White again, held. Between the last held cell (15) and the first that isn't (16), what is read is never less
     // than cell 15 needs.
@@ -137,6 +188,41 @@ describe("flash limiter", () => {
     expect(limiter.wide[at(16, 4)]).toBeGreaterThanOrEqual(limiter.keep[at(15, 4)]);
     expect(limiter.wide[at(15, 9)]).toBeGreaterThanOrEqual(limiter.keep[at(15, 8)]);
     expect(limiter.wide[at(20, 4)]).toBe(0);
+  });
+
+  it("tells moving lines from flashes: thin or wide, slow or fast, lines that sweep through aren't held", () => {
+    // Bright lines a part wide (thin lines at full HD), every 6 or 16 parts, sweeping down at 0.5 to 12 parts a frame:
+    // as one part brightens another darkens, and a line crossing the edge of a neighborhood moves its mean by little.
+    for (const [every, speed] of [[6, 0.5], [16, 2], [16, 12]]) expect(pattern((t, x, y) => (line(y, t * 60 * speed, every, 1) ? 0.9 : 0.02)).kept, `${every} ${speed}`).toBe(0);
+    // A fine grid, as Horizon's, moving across and down.
+    expect(pattern((t, x, y) => (line(x, t * 40, 5, 1) || line(y, t * 30, 6, 1) ? 1 : 0.02)).kept).toBe(0);
+    // Bars two parts wide, half of the picture, moving sideways slowly enough that no part flashes three times a second.
+    expect(pattern((t, x) => (line(x, t * 6, 4, 2) ? 0.9 : 0.02)).kept).toBe(0);
+  });
+
+  it("counts parts of it changing against each other once a change, however long it takes", () => {
+    // Facets of a picture, half of them brightening while the others darken, over a quarter of a second, once a second
+    // back and forth (as glass turning before a light): one flash a second, at 30 and 60 frames a second.
+    const ease = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, ((t % 1) - 0.1) / 0.25)));
+    const swing = (t: number) => (Math.floor(t) % 2 === 0 ? ease(t) : 1 - ease(t));
+    const facets = (t: number, x: number, y: number) => ((Math.floor(x / 8) + Math.floor(y / 8)) % 2 === 0 ? 0.25 + 0.3 * swing(t) : 0.55 - 0.3 * swing(t));
+    expect(pattern(facets, { seconds: 5 }).kept).toBe(0);
+  });
+
+  it("holds patterns that flash together, however fine they are", () => {
+    for (const [name, on] of [
+      ["bars", (x: number) => line(x, 0, 4, 2)],
+      ["stripes", (x: number) => x % 2 === 0],
+      ["dots", (x: number, y: number) => x % 2 === 0 && y % 2 === 0],
+    ] as const) {
+      const { mean } = pattern((t, x, y) => (on(x, y) ? blink(10, 0.02, 0.9)(t) : 0.02));
+      expect(flashes(mean), name).toBeLessThanOrEqual(3);
+    }
+    // Lines that sweep and flash together at the same time: caught all the same.
+    expect(flashes(pattern((t, x, y) => (line(y, t * 30, 8, 3) ? blink(8, 0.02, 0.9)(t) : 0.02)).mean)).toBeLessThanOrEqual(3);
+    // Half of it lighting up while the other half darkens: the mean stays, but it flashes.
+    const checker = pattern((t, x, y) => ((Math.floor(x / 8) + Math.floor(y / 8)) % 2 === 0 ? blink(8)(t) : 1 - blink(8)(t)), { inside: (x, y) => x < 8 && y < 8 });
+    expect(flashes(checker.mean)).toBeLessThanOrEqual(3);
   });
 
   it("lets go when the flashing stops", () => {
@@ -165,14 +251,14 @@ describe("flash limiter", () => {
   });
 
   it("reads pixels, as on black", () => {
-    const pixels = new Uint8ClampedArray(CELLS * 4).fill(255);
+    const pixels = new Uint8ClampedArray(SUBS * 4).fill(255);
     pixels.set([255, 0, 0, 255], 0);
     pixels.set([128, 128, 128, 128], 4);
-    const cells = cellsOf(pixels, new Float32Array(CELLS * 3));
-    expect([cells[0], cells[CELLS], cells[2 * CELLS]]).toEqual([1, 0, 0]);
-    expect(cells[1]).toBeCloseTo(light(128 / 255) * (128 / 255));
-    expect(cells[2]).toBe(1);
-    expect(cellsOf(pixels, new Float32Array(CELLS * 3), true)[1]).toBeCloseTo((128 / 255) ** 2);
+    const parts = cellsOf(pixels, new Float32Array(SUBS * 3));
+    expect([parts[0], parts[SUBS], parts[2 * SUBS]]).toEqual([1, 0, 0]);
+    expect(parts[1]).toBeCloseTo(light(128 / 255) * (128 / 255));
+    expect(parts[2]).toBe(1);
+    expect(cellsOf(pixels, new Float32Array(SUBS * 3), true)[1]).toBeCloseTo((128 / 255) ** 2);
   });
 });
 

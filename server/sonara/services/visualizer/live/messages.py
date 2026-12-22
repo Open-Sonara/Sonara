@@ -29,7 +29,7 @@ FOLLOWERS = (DISPLAY, OVERLAY, READER)
 
 FRAME_STREAMS = frozenset({"levels", "bands", "waveform"})  # what makes a receiver get frames
 ANALYSIS_STREAMS = FRAME_STREAMS | {"beats"}
-STREAMS = ANALYSIS_STREAMS | {"state", "preset", "palette"}
+STREAMS = ANALYSIS_STREAMS | {"state", "preset", "palette", "performance"}
 DEFAULT_STREAMS = STREAMS - {"waveform"}
 # An overlay draws a preset of its own, and a waveform is the recording itself in small pieces
 OVERLAY_STREAMS = STREAMS - {"waveform", "preset"}
@@ -65,6 +65,7 @@ OPEN_MODES = MODES[1:]
 REASONS = ("embed", "device", "elsewhere", "ios", "no_web_audio", "not_started", "silent", "failed", "other")
 CAUSES = ("person", "rule", "rotation", "flow", "theme", "timeline", "fallback")
 BACKENDS = ("webgl2", "canvas2d", "lite")
+PROFILES = ("battery", "minimal", "low", "balanced", "high", "ultra", "custom")
 REPORTS = ("started", "ended", "preset", "fallback", "slow", "error", "context_lost")
 CODE = re.compile(r"^[a-z0-9_]{1,40}$")
 PALETTE_SOURCES = ("preset", "artwork", "playlist", "theme", "custom", "genre", "time", "procedural")
@@ -296,6 +297,21 @@ def palette(raw: Any) -> dict[str, Any]:
     return {
         "colors": [c.lower() for c in colors[:6]],
         "source": one_of(raw.get("source"), PALETTE_SOURCES, "preset"),
+    }
+
+
+def performance(raw: dict[str, Any]) -> dict[str, Any]:
+    """How the picture runs on a player (``visualizer.performance.updated``): numbers and codes only."""
+    fps = number(raw.get("fps"), 0, 240)
+    frame_ms = number(raw.get("frame_ms"), 0, 1000)
+    scale = number(raw.get("scale"), 0.05, 4)
+    return {
+        "fps": None if fps is None else round(fps),
+        "frame_ms": None if frame_ms is None else round(frame_ms, 1),
+        "backend": one_of(raw.get("backend"), BACKENDS, "") or None,
+        "profile": one_of(raw.get("profile"), PROFILES, "") or None,
+        "scale": None if scale is None else round(scale, 2),
+        "reduced": raw.get("reduced") is True,
     }
 
 

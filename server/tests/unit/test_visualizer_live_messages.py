@@ -136,6 +136,24 @@ def test_controls_palettes_and_references() -> None:
         assert m.preset_ref(value) is None
 
 
+def test_performance_is_numbers_and_codes() -> None:
+    said = {
+        "fps": 58.6,
+        "frame_ms": 4.236,
+        "backend": "webgl2",
+        "profile": "balanced",
+        "scale": 0.754,
+        "reduced": True,
+    }
+    assert m.performance(said) == {"fps": 59, "frame_ms": 4.2, "backend": "webgl2", "profile": "balanced", "scale": 0.75,
+                                   "reduced": True}  # fmt: skip
+    odd = {"fps": 9999, "frame_ms": float("nan"), "backend": "<b>", "profile": "turbo", "scale": "2", "reduced": "yes",
+           "name": "Living room"}  # fmt: skip
+    assert m.performance(odd) == {"fps": None, "frame_ms": None, "backend": None, "profile": None, "scale": None,
+                                  "reduced": False}  # fmt: skip
+    assert "performance" in m.DEFAULT_STREAMS and "performance" in m.OVERLAY_STREAMS
+
+
 def test_companions() -> None:
     one = str(uuid.uuid4())
     assert m.companions([{"id": one, "name": "A"}, {"id": one, "name": "B"}, {"id": "x"}, 7]) == [

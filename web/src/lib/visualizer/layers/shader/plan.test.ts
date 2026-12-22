@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkShader } from "../../scene/shader-check";
-import { liftGlobals } from "./common";
+import { checkForeign, liftGlobals } from "./common";
 import { fromSlot, readDeclared, Slots, startValues, toSlot, type DeclaredParam } from "./declare";
 import type { IsfPlan } from "./isf";
 import { planShader } from "./plan";
@@ -146,6 +146,19 @@ describe("Shadertoy code", () => {
     const plan = planShader(code);
     expect(plan).toMatchObject({ dialect: "shadertoy", issues: [], channels: ["audio", "none", "none", "none"], notes: [] });
     expect(plan.passes[0]).toMatchObject({ raw: true, body: code, feedback: false });
+  });
+
+  it("refuses a shader that grows too long once, without reading it again for every limit on its loops", () => {
+    const grow = ["#define G0 a a a a a a a a", ...[1, 2, 3, 4].map((i) => `#define G${i} ${Array(8).fill(`G${i - 1}`).join(" ")}`), "#define G5 G4 G4 G4", "#define F(x) 1"];
+    const start = performance.now();
+    const plan = planShader(toy("  float k = 0.0;\n" + "k+=F(G5);\n".repeat(6000) + "  fragColor = vec4(k);", grow.join("\n")));
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(plan.issues.map((i) => i.code)).toEqual(["size"]);
+    // A loop without an end and functions that grow too long: what the first reading found stays, nothing was guarded.
+    const calls = Array.from({ length: 40 }, (_, i) => `float f${i + 1}(float x) { return f${i}(x) + f${i}(x + 1.0); }`).join("\n");
+    const report = checkForeign(toy("  while (true) {}\n  fragColor = vec4(f40(1.0));", `float f0(float x) { return x; }\n${calls}`), { entry: ["mainImage"] });
+    expect(report.issues.map((i) => i.code).sort()).toEqual(["endless", "size"]);
+    expect(report.guarded).toEqual([]);
   });
 
   it("guesses what channels show, and lets the text say it", () => {
