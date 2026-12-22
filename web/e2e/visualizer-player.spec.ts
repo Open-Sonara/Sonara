@@ -69,6 +69,13 @@ const playingNow = (page: Page) =>
     return deck ? { id: deck.dataset.eqTrack ?? "", time: deck.currentTime, duration: deck.duration, now: performance.now() } : null;
   });
 
+/** Waits until a deck has this song loaded far enough to play (the engine loads the next one in a song's last 30 seconds). */
+async function loaded(page: Page, id: string) {
+  await expect
+    .poll(() => page.evaluate((id) => [...document.querySelectorAll<HTMLAudioElement>('audio[data-testid="audio-deck"]')].some((d) => d.dataset.eqTrack === id && d.readyState >= 3), id), { timeout: 30_000 })
+    .toBe(true);
+}
+
 /** Jumps forward to near the end of the song that plays with the seek bar's keys, as a person would (10 s and 1 s steps). */
 async function seekToEnd(page: Page, secondsLeft: number) {
   const now = await playingNow(page);
@@ -274,9 +281,12 @@ test.describe("the visualizer in the player", () => {
       expect(afterStall.id).toBe(beforeStall.id);
       expect(afterStall.time - beforeStall.time).toBeGreaterThan(((afterStall.now - beforeStall.now) / 1000) * 0.8);
 
-      // Gapless into the album's next song while the picture runs on Ultra.
+      // Gapless into the album's next song while the picture runs on Ultra. First where the engine loads the next song, and
+      // only once it has: straight to the last seconds leaves no time to load it on a slow machine, and that isn't the point.
+      await seekToEnd(page, 20);
+      await loaded(page, first[1].id);
       await seekToEnd(page, 4);
-      await expect.poll(async () => (await playingNow(page))?.id, { timeout: 15_000 }).toBe(first[1].id);
+      await expect.poll(async () => (await playingNow(page))?.id, { timeout: 30_000 }).toBe(first[1].id);
 
       // A picture of this moment, saved while the music plays (drawn again at the screen's size, never with sound).
       await page.keyboard.press("Escape");
@@ -317,12 +327,15 @@ test.describe("the visualizer in the player", () => {
       await expect(full.getByTestId("viz-status-line")).toContainText("mistake", { timeout: 15_000 });
       await expect(stageIn(page, "view")).toBeAttached();
 
-      // The crossfade into the other album's song (on a machine too weak for Ultra the engine may not have the next song
-      // ready in time and goes on without one: the checks below still hold it to no gap).
+      // The crossfade into the other album's song, once it's loaded (as above). On a machine too weak for Ultra a crossfade
+      // isn't required: the checks below still hold it to no gap.
       await page.waitForTimeout(1500);
+      await seekToEnd(page, 20);
+      await loaded(page, second[0].id);
       await seekToEnd(page, 7);
-      if (!weak) await expect.poll(async () => (await decks(page)).samples.some((s) => s.playing.length === 2 && s.playing.some((p) => p.id === second[0].id)), { timeout: 15_000 }).toBe(true);
-      await expect.poll(async () => (await playingNow(page))?.id, { timeout: 15_000 }).toBe(second[0].id);
+      await expect.poll(async () => (await playingNow(page))?.id, { timeout: 30_000 }).toBe(second[0].id);
+      // Both songs played at once for a while: read from the samples afterwards, not polled for while it happens.
+      if (!weak) expect((await decks(page)).samples.some((s) => s.playing.length === 2 && s.playing.some((p) => p.id === second[0].id)), "the two songs overlapped").toBe(true);
       await page.waitForTimeout(2500);
 
       // What the decks did, from the first sound on.
@@ -340,12 +353,13 @@ test.describe("the visualizer in the player", () => {
       }
       expect(longestSilence, "the longest time nothing played (ms)").toBeLessThan(300);
       expect(heard.at(-1)!.playing.length, "it still plays").toBeGreaterThan(0);
-      // Positions only went forward (the spec's own jumps to the end aside), so nothing started again.
+      // Positions only went forward, so nothing started again. A key on the seek bar goes to a whole second from what the bar
+      // showed a moment before, which can be a little behind where the song is: less than half a second back is that.
       const seen = new Map<string, number>();
       for (const s of heard) {
         for (const p of s.playing) {
           const last = seen.get(p.id);
-          if (last !== undefined) expect(p.time, `${p.id} went back`).toBeGreaterThanOrEqual(last - 0.05);
+          if (last !== undefined) expect(p.time, `${p.id} went back`).toBeGreaterThanOrEqual(last - 0.5);
           seen.set(p.id, p.time);
         }
       }

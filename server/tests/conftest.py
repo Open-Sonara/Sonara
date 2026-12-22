@@ -7,9 +7,11 @@ replaced by ``fakeredis``.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import tempfile
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -375,6 +377,34 @@ def client(app: Any) -> Iterator[Any]:
 
     with TestClient(app, base_url="http://testserver") as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def _end_entered_clients(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Clients a test entered by hand (``TestClient(app).__enter__()`` in helpers that sign somebody in) end with the test.
+    Each one runs the app's lifespan on a thread of its own, which kept that test's whole app alive: about 30 MB a test,
+    10 GB for a quarter of the suite, more than CI's machines have. One that doesn't end within ten seconds (a socket
+    left open) is left behind as before."""
+    from fastapi.testclient import TestClient
+
+    entered: list[Any] = []
+    enter = TestClient.__enter__
+
+    def entering(self: Any) -> Any:
+        entered.append(self)
+        return enter(self)
+
+    monkeypatch.setattr(TestClient, "__enter__", entering)
+    yield
+
+    def end(client: Any) -> None:
+        with contextlib.suppress(Exception):
+            client.__exit__(None, None, None)  # a second time is nothing for one that ended already
+
+    for client in reversed(entered):
+        ending = threading.Thread(target=end, args=(client,), daemon=True)
+        ending.start()
+        ending.join(10)
 
 
 @pytest.fixture
