@@ -112,13 +112,18 @@ describe("every built-in preset", () => {
   it("changes from one to the next without leaving anything", async () => {
     const b = bench();
     const docs = await Promise.all(BUILTIN.map((entry) => loadBuiltin(entry.id)));
-    for (const preset of [...docs, ...docs]) {
-      await b.stage.show(preset, { transition: { type: "crossfade", duration: 0.5 } });
-      b.frames(12);
-    }
-    b.frames(60);
-    const { objects } = b.stage.stats();
-    expect(objects).toBeLessThan(120);
+    const round = async () => {
+      for (const preset of docs) {
+        await b.stage.show(preset, { transition: { type: "crossfade", duration: 0.5 } });
+        b.frames(12);
+      }
+      b.frames(60);
+      return b.stage.stats().objects;
+    };
+    // The second time round nothing more is left than the first: what stays is the last preset's and the stage's own.
+    const first = await round();
+    expect(await round()).toBeLessThanOrEqual(first);
+    expect(first).toBeLessThan(150);
     b.stage.dispose();
     expect([...canvases.gl[0].alive]).toEqual([]);
   });

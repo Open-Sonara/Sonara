@@ -30,8 +30,8 @@ describe("a shader layer", () => {
     bench.frames(1);
     const before = canvases.gl[0].draws;
     bench.frames(100);
-    // The layer's own, and what every picture takes: placing it, five passes of the limiter, its small copy.
-    expect((canvases.gl[0].draws - before) / 100).toBeCloseTo(perFrame + 7, 0);
+    // The layer's own, and what every picture takes: placing it, eight passes of the limiter, its small copy.
+    expect((canvases.gl[0].draws - before) / 100).toBeCloseTo(perFrame + 10, 0);
     bench.resize(200, 700);
     bench.stage.setQuality("battery");
     bench.frames(20);

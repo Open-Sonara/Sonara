@@ -5884,7 +5884,7 @@
             "rotation": 0
           },
           "params": {
-            "code": "// Prism: facets of glass before soft lights; the bass spreads the colors, high notes catch on the edges.\nuniform float facets;   // \"Facets\" 1..6 = 2.4\nuniform float spread;   // \"Spread of the colors\" 0..1 = 0.25\nuniform float edges;    // \"Edges\" 0..1 = 0\nuniform float drift;    // \"Movement\" 0..1 = 0.5\nuniform float bending;  // \"Bending\" 0..1 = 0.5\nuniform float brightness; // \"Brightness\" 0.3..1.5 = 1\nuniform float lows;     // \"Lows\" 0..1 = 0\nuniform float mids;     // \"Mids\" 0..1 = 0\nuniform float highs;    // \"Highs\" 0..1 = 0\n\n/** The lights behind the glass: three that wander, one for the lows, the mids and the highs, and a faint haze. */\nvec3 behind(vec2 q, float t) {\n  vec3 c = uBackground.rgb * 0.6 + ramp(0.5) * 0.05 * fbm(q * 1.5 + t * 0.02);\n  for (int i = 0; i < 3; i++) {\n    float k = float(i);\n    vec2 at = vec2(sin(t * (0.21 + 0.07 * k) + k * 2.4) * 0.9, cos(t * (0.17 + 0.05 * k) + k * 1.7) * 0.55);\n    float level = i == 0 ? lows : i == 1 ? mids : highs;\n    float r = 0.48 + 0.12 * level;\n    c += ramp(k / 2.0) * exp(-dot(q - at, q - at) / (r * r)) * (0.5 + 0.5 * level);\n  }\n  return c;\n}\n\nvec4 draw(vec2 uv) {\n  float t = uPhase * (0.3 + 1.4 * drift);\n  vec2 p = centered(uv);\n  float a = t * 0.012;\n  vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * p * facets;\n  // Three families of lines, 60° apart, make the triangles.\n  vec3 at = vec3(q.y, dot(q, vec2(0.8660254, -0.5)), dot(q, vec2(-0.8660254, -0.5)));\n  vec3 cell = floor(at);\n  vec3 side = min(fract(at), 1.0 - fract(at));\n  float edge = min(min(side.x, side.y), side.z) / facets;\n  float h = hash(cell.xy + cell.z * 7.31);\n  // Each facet's tilt: like its neighbors' (the glass is one piece), a little of its own.\n  vec2 middle = (cell.xy + 0.5) / facets;\n  float turn = noise(middle * 0.8 + t * 0.02) * TAU * 2.0 + h * 1.5;\n  vec2 tilt = vec2(cos(turn), sin(turn)) * (0.04 + 0.3 * bending) * (0.6 + 0.8 * h);\n  float apart = 0.08 + 0.5 * spread;\n  vec3 c = vec3(behind(p + tilt * (1.0 + apart), t).r, behind(p + tilt, t).g, behind(p + tilt * (1.0 - apart), t).b);\n  c *= 0.8 + 0.4 * h;\n  // Edges: a fine line of light, brighter with the high notes; thinner than a pixel is a fainter line.\n  float px = 1.5 / uResolution.y;\n  float line = (1.0 - smoothstep(0.0, px, edge)) * (0.12 + 0.6 * edges);\n  c += mix(ramp(0.25), vec3(1.0), 0.6) * line * (0.4 + 0.6 * clamp(luma(c) * 2.0, 0.0, 1.0));\n  c *= brightness;\n  c *= 1.0 - 0.35 * smoothstep(0.8, 1.7, length(p));\n  return vec4(c + grain() / 255.0, 1.0);\n}\n",
+            "code": "// Prism: facets of glass before soft lights; the bass spreads the colors, high notes catch on the edges.\nuniform float facets;   // \"Facets\" 1..6 = 2.4\nuniform float spread;   // \"Spread of the colors\" 0..1 = 0.25\nuniform float edges;    // \"Edges\" 0..1 = 0\nuniform float drift;    // \"Movement\" 0..1 = 0.5\nuniform float bending;  // \"Bending\" 0..1 = 0.5\nuniform float brightness; // \"Brightness\" 0.3..1.5 = 1\nuniform float lows;     // \"Lows\" 0..1 = 0\nuniform float mids;     // \"Mids\" 0..1 = 0\nuniform float highs;    // \"Highs\" 0..1 = 0\n\n/** The lights behind the glass: three that wander, one for the lows, the mids and the highs, and a faint haze. */\nvec3 behind(vec2 q, float t) {\n  vec3 c = uBackground.rgb * 0.6 + ramp(0.5) * 0.05 * fbm(q * 1.5 + t * 0.02);\n  for (int i = 0; i < 3; i++) {\n    float k = float(i);\n    vec2 at = vec2(sin(t * (0.21 + 0.07 * k) + k * 2.4) * 0.9, cos(t * (0.17 + 0.05 * k) + k * 1.7) * 0.55);\n    float level = i == 0 ? lows : i == 1 ? mids : highs;\n    float r = 0.48 + 0.12 * level;\n    c += ramp(k / 2.0) * exp(-dot(q - at, q - at) / (r * r)) * (0.6 + 0.4 * level);\n  }\n  return c;\n}\n\nvec4 draw(vec2 uv) {\n  float t = uPhase * (0.3 + 1.4 * drift);\n  vec2 p = centered(uv);\n  float a = t * 0.012;\n  vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * p * facets;\n  // Three families of lines, 60° apart, make the triangles.\n  vec3 at = vec3(q.y, dot(q, vec2(0.8660254, -0.5)), dot(q, vec2(-0.8660254, -0.5)));\n  vec3 cell = floor(at);\n  vec3 side = min(fract(at), 1.0 - fract(at));\n  float edge = min(min(side.x, side.y), side.z) / facets;\n  float h = hash(cell.xy + cell.z * 7.31);\n  // Each facet's tilt: like its neighbors' (the glass is one piece), a little of its own.\n  vec2 middle = (cell.xy + 0.5) / facets;\n  float turn = noise(middle * 0.8 + t * 0.02) * TAU * 2.0 + h * 1.5;\n  vec2 tilt = vec2(cos(turn), sin(turn)) * (0.04 + 0.3 * bending) * (0.6 + 0.8 * h);\n  float apart = 0.08 + 0.5 * spread;\n  vec3 c = vec3(behind(p + tilt * (1.0 + apart), t).r, behind(p + tilt, t).g, behind(p + tilt * (1.0 - apart), t).b);\n  c *= 0.8 + 0.4 * h;\n  // Edges: a fine line of light, brighter with the high notes; thinner than a pixel is a fainter line.\n  float px = 1.5 / uResolution.y;\n  float line = (1.0 - smoothstep(0.0, px, edge)) * (0.12 + 0.6 * edges);\n  c += mix(ramp(0.25), vec3(1.0), 0.6) * line * (0.4 + 0.6 * clamp(luma(c) * 2.0, 0.0, 1.0));\n  c *= brightness;\n  c *= 1.0 - 0.35 * smoothstep(0.8, 1.7, length(p));\n  return vec4(c + grain() / 255.0, 1.0);\n}\n",
             "speed": 1,
             "p1": 0.28,
             "p2": 0.25,
@@ -5985,8 +5985,8 @@
           "threshold": 0,
           "invert": false,
           "curve": "linear",
-          "attack": 250,
-          "release": 900
+          "attack": 400,
+          "release": 1400
         },
         {
           "id": "m4",
@@ -6000,8 +6000,8 @@
           "threshold": 0,
           "invert": false,
           "curve": "linear",
-          "attack": 250,
-          "release": 900
+          "attack": 400,
+          "release": 1400
         },
         {
           "id": "m5",
@@ -6015,8 +6015,8 @@
           "threshold": 0,
           "invert": false,
           "curve": "linear",
-          "attack": 250,
-          "release": 900
+          "attack": 400,
+          "release": 1400
         }
       ],
       "speed": 1

@@ -10,7 +10,7 @@ import type { AnalysisSource } from "@/lib/visualizer/analysis/sources/types";
 import { clicks, ManualClock, MATERIAL, silence, storedOf, sweep } from "@/lib/visualizer/analysis/testing";
 import { BUILTIN, loadBuiltin } from "@/lib/visualizer/presets/index";
 import type { ProfileId } from "@/lib/visualizer/render/quality";
-import { cellsOf, DEFAULT_SAFETY, FlashLimiter, GRID_H, GRID_W, type SafetySettings } from "@/lib/visualizer/render/safety";
+import { cellsOf, DEFAULT_SAFETY, FlashLimiter, SUB_H, SUB_W, type SafetySettings } from "@/lib/visualizer/render/safety";
 import { Stage, type StageEnv } from "@/lib/visualizer/render/stage";
 import { Ticker, windowTicker } from "@/lib/visualizer/render/ticker";
 import type { StageMedia } from "@/lib/visualizer/render/types";
@@ -359,12 +359,30 @@ const lab = {
    * picture. "hot" is the share of the time in which it would step in.
    */
   async flashes(seconds: number) {
-    // The limiter's own grid: cellsOf reads one pixel per cell.
-    const small = Object.assign(document.createElement("canvas"), { width: GRID_W, height: GRID_H });
+    // The limiter's own parts, every pixel in them: halved while more than twice as large, then scaled once (as the
+    // Canvas 2D way of drawing does; one drawImage straight down skips pixels and sees thin lines flicker).
+    const small = Object.assign(document.createElement("canvas"), { width: SUB_W, height: SUB_H });
     const ctx = small.getContext("2d", { willReadFrequently: true })!;
     ctx.imageSmoothingQuality = "medium";
+    const halves: HTMLCanvasElement[] = [];
+    const shrink = (source: HTMLCanvasElement) => {
+      let from = source;
+      let { width, height } = source;
+      for (let n = 0; width > SUB_W * 2 || height > SUB_H * 2; n += 1) {
+        width = Math.max(SUB_W, Math.ceil(width / 2));
+        height = Math.max(SUB_H, Math.ceil(height / 2));
+        halves[n] ??= document.createElement("canvas");
+        const step = halves[n];
+        step.width = width;
+        step.height = height;
+        step.getContext("2d")!.drawImage(from, 0, 0, width, height);
+        from = step;
+      }
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(from, 0, 0, SUB_W, SUB_H);
+    };
     const limiter = new FlashLimiter();
-    const cells = new Float32Array(GRID_W * GRID_H * 3);
+    const cells = new Float32Array(SUB_W * SUB_H * 3);
     let hot = 0;
     const fps = 30;
     const frames = seconds * fps;
@@ -376,9 +394,8 @@ const lab = {
       for (const callback of callbacks) callback(now);
       const canvas = stage!.element;
       if (!(canvas instanceof HTMLCanvasElement)) return { hot: 0 };
-      ctx.globalCompositeOperation = "copy";
-      ctx.drawImage(canvas, 0, 0, small.width, small.height);
-      limiter.step(cellsOf(ctx.getImageData(0, 0, small.width, small.height).data, cells), 1 / fps, "standard");
+      shrink(canvas);
+      limiter.step(cellsOf(ctx.getImageData(0, 0, SUB_W, SUB_H).data, cells), 1 / fps, "standard");
       if (limiter.active) hot += 1;
       if (i % 30 === 29) await new Promise((done) => setTimeout(done, 0));
     }
