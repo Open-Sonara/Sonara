@@ -25,10 +25,10 @@ import type { DisplayInputs, DisplayRun, DisplayView } from "@/lib/viz-app/displ
 import type { DisplayTone } from "@/lib/viz-app/display/status";
 import { createWakeKeeper, type WakeKeeper } from "@/lib/viz-app/display/wake";
 import type { Command } from "@/lib/viz-app/live/protocol";
+import { DISPLAY_PATH } from "@/lib/viz-app/displays/words";
 import { cn } from "@/lib/utils";
 import { DisplaySettings } from "./display-settings";
 
-export const DISPLAY_PATH = "/visualizer-display";
 /** The controls go away after this long without a touch, a key or the mouse. */
 const CONTROLS_MS = 3500;
 

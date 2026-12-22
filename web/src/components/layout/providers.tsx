@@ -35,15 +35,22 @@ function createQueryClient() {
 }
 
 /**
- * The pages for people without an account: guests of a Blend (Phase 42) and what somebody shares from Insights (Phase 43). No
- * sign-in, no maintenance screen, no service worker, no player. They're only reached and left by loading a page, so the
- * player never goes away under anyone.
+ * The pages for people without an account: guests of a Blend (Phase 42), what somebody shares from Insights (Phase 43) and
+ * the Visualizer's overlays for streaming software (Phase 44). No sign-in, no maintenance screen, no service worker, no
+ * player. They're only reached and left by loading a page, so the player never goes away under anyone.
  */
-const GUEST_PAGES: readonly (string | null)[] = ["/blend-guest", "/shared"];
+const GUEST_PAGES: readonly (string | null)[] = ["/blend-guest", "/shared", "/overlay"];
+/**
+ * Signed-in pages that show what another device plays (Phase 44: the Visualizer on another screen): no player of their own,
+ * so a television showing the picture never plays a second sound or becomes a device of Connect.
+ */
+const SCREEN_PAGES: readonly (string | null)[] = ["/visualizer-display"];
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(createQueryClient);
-  const guest = GUEST_PAGES.includes(usePathname());
+  const pathname = usePathname();
+  const guest = GUEST_PAGES.includes(pathname);
+  const screen = SCREEN_PAGES.includes(pathname);
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
@@ -55,8 +62,8 @@ export function Providers({ children }: { children: ReactNode }) {
               <MaintenanceListener />
               <ServiceWorkerManager />
               {children}
-              {/* The single persistent playback engine: lives above every route. */}
-              <AudioEngine />
+              {/* The single persistent playback engine: lives above every route but the screens that only show. */}
+              {!screen && <AudioEngine />}
             </AuthProvider>
           )}
           <Toaster position="top-right" closeButton />

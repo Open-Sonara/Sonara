@@ -114,6 +114,18 @@ async function decodedImage(url: string, signal: AbortSignal): Promise<HTMLImage
   }
 }
 
+/** An image of a preset (`asset:<id>`), decoded: the person's own or one shared with them. */
+async function presetImage(id: string): Promise<ImageBitmap | null> {
+  const uuid = /^(?:asset:)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(id)?.[1];
+  if (!uuid || typeof createImageBitmap !== "function") return null;
+  try {
+    const response = await fetch(`/api/v1/visualizer/images/${uuid}`, { credentials: "same-origin" });
+    return response.ok ? await createImageBitmap(await response.blob()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A preset's document by its reference: built in, or from the server (the person's own or one shared with them). */
 async function presetDocument(ref: PresetRef): Promise<{ doc: PresetDocument; name: string } | null> {
   if (ref.startsWith("builtin:")) {
@@ -163,6 +175,8 @@ export function startDisplay(container: HTMLElement, first: DisplayInputs, hooks
       emit();
     },
   });
+
+  stage.setMedia({ image: presetImage });
 
   // --- what is drawn --------------------------------------------------------------------------------------------------
 

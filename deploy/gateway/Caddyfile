@@ -72,6 +72,14 @@
 		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://*.dzcdn.net https://*.mzstatic.com https://lastfm.freetls.fastly.net https://usercontent.jamendo.com https://archive.org https://*.archive.org https://resources.tidal.com https://*.sndcdn.com; media-src 'self' blob: https://*.dzcdn.net https://*.itunes.apple.com https://*.mzstatic.com https://*.jamendo.com https://archive.org https://*.archive.org {$SONARA_CSP_MEDIA_ORIGINS}; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 	}
 
+	# The Visualizer's pages for other screens and streaming software (Phase 44): no referrer at all, so nothing of their
+	# address leaves with a request. Deferred like the block above, and applied after it, so this one wins.
+	@screens path /overlay /visualizer-display
+	header @screens {
+		defer
+		Referrer-Policy "no-referrer"
+	}
+
 	handle /_gateway/health {
 		respond "ok" 200
 	}

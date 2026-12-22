@@ -5,6 +5,6 @@
  */
 export const BUILT = {
   /** `/visualizer/displays`: displays, overlays, and programs that follow along. */
-  displays: false,
+  displays: true,
   lights: false,
 };
