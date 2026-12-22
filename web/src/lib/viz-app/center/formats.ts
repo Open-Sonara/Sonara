@@ -200,8 +200,9 @@ async function foreign(source: string, fileName: string | null, json: boolean, d
     // The reader the file's ending names says best why it can't be read.
     if (!best && ENDINGS[ending]?.includes(id)) best = { id, result };
   }
+  // JSON that doesn't even parse: that's what to say, whatever a reader of JSON files would.
+  if (damaged && !best?.result.preset) return { error: "This file looks cut off or damaged: it isn’t complete JSON." };
   if (!best) {
-    if (damaged) return { error: "This file looks cut off or damaged: it isn’t complete JSON." };
     return { error: all.length ? "Sonara can’t read this. It isn’t a Sonara preset or collection, and none of the formats it knows fits." : "Sonara can’t read this. It isn’t a Sonara preset or collection." };
   }
   const { id, result } = best;

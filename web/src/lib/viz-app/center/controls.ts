@@ -25,6 +25,8 @@ export interface Adjustable {
 }
 
 const SIMPLE: readonly string[] = ["number", "boolean", "choice", "color"];
+/** For a control the simpler scene without WebGL 2 has nothing for (the engine's `controlsIn`, as `Stage.controls`). */
+export const WEBGL_ONLY = "Changes the picture only where the browser draws with WebGL 2.";
 const COLOR = /^#[0-9a-f]{6}$/i;
 
 /** A value somebody saved that still fits the control, or the preset's own. */
@@ -60,7 +62,12 @@ export function percent(value: number): string {
 
 /** What one can adjust of a document (it went through the engine's checks when it was saved or loaded). */
 export async function adjustable(doc: PresetDocument): Promise<Adjustable> {
-  const [{ CATALOG }, { targetIn }] = await Promise.all([import("@/lib/visualizer/scene/catalog"), import("@/lib/visualizer/scene/live")]);
+  const [{ CATALOG }, { targetIn }, { controlsIn }] = await Promise.all([
+    import("@/lib/visualizer/scene/catalog"),
+    import("@/lib/visualizer/scene/live"),
+    import("@/lib/visualizer/scene/controls"),
+  ]);
+  const simpler = doc.fallback ? new Set(controlsIn(doc.controls ?? [], doc.fallback, CATALOG)) : null;
   const controls: AdjustControl[] = [];
   let elsewhere = 0;
   for (const control of doc.controls ?? []) {
@@ -75,7 +82,8 @@ export async function adjustable(doc: PresetDocument): Promise<Adjustable> {
       elsewhere++;
       continue;
     }
-    const base: AdjustControl = { id: control.id, label: control.label, help: control.help ?? null, type, default: fallbackFor(type, choices), choices };
+    const help = [control.help, simpler && !simpler.has(control.id) ? WEBGL_ONLY : null].filter(Boolean).join(" ") || null;
+    const base: AdjustControl = { id: control.id, label: control.label, help, type, default: fallbackFor(type, choices), choices };
     controls.push({ ...base, default: valueOf(base, control.default) });
   }
   return { controls, elsewhere };

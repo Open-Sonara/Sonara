@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadBuiltin } from "@/lib/visualizer/presets/index";
-import { adjustable, changedValues, percent, valueOf } from "./controls";
+import { adjustable, changedValues, percent, valueOf, WEBGL_ONLY } from "./controls";
 import { acceptedEndings, formatLabel, nameFromFile, readImport } from "./formats";
 
 describe("reading an import", () => {
@@ -56,6 +56,14 @@ describe("a preset's controls in Adjust", () => {
     ]);
     expect(found.elsewhere).toBe(1);
     for (const c of found.controls) expect(typeof c.default).toBe("number");
+  });
+
+  it("say which ones change the picture only with WebGL 2", async () => {
+    // Feedback's simpler scene without WebGL 2 has none of what its controls move.
+    const feedback = await adjustable((await loadBuiltin("feedback"))!);
+    expect(feedback.controls.length).toBeGreaterThan(0);
+    for (const c of feedback.controls) expect(c.help).toContain(WEBGL_ONLY);
+    for (const c of (await adjustable((await loadBuiltin("minimal"))!)).controls) expect(c.help ?? "").not.toContain(WEBGL_ONLY);
   });
 
   it("keep saved values only while they still fit, and save only what differs", () => {
