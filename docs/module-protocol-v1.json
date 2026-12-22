@@ -1409,6 +1409,7 @@
         "levels.width",
         "beat.bpm"
       ],
+      "waveform_only_when": "the person lets apps have the waveform (Visualizer settings, privacy.waveform_to_apps); otherwise waveform, left and right are null",
       "levels": [
         "bass",
         "mid",

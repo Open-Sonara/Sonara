@@ -607,6 +607,8 @@ def _component_analysis() -> dict[str, Any]:
                    **{k: {"type": "Float32Array", "length": 512, "range": [-1, 1]}
                       for k in ("waveform", "left", "right")}},
         "null_when_unknown": ["waveform", "left", "right", "levels.loudness", "levels.balance", "levels.width", "beat.bpm"],
+        "waveform_only_when": "the person lets apps have the waveform (Visualizer settings, privacy.waveform_to_apps); "
+        "otherwise waveform, left and right are null",
         "levels": ["bass", "mid", "treble", "energy", "rms", "peak", "flux", "centroid", "loudness", "balance", "width"],
         "beat": ["count", "onsets", "bpm", "confidence", "phase"],
     }  # fmt: skip

@@ -219,7 +219,15 @@ describe("the converted packs' JavaScript", () => {
   });
 
   it("refuses everything outside its few forms", () => {
-    for (const text of ["a.f=function(){return 1};", "window.alert(1);", "a.x=eval('1');", "a.names=['left'];", "a.x=this.y;", "a.x=new Date();", 'a.s="text";'])
+    for (const text of ["a.f=function(){return 1};", "window.alert(1);", "a.x=eval('1');", "a.names=['left'];", "a.x=this.y;", "a.x=new Date();", 'a.s="text";', "a.x=1;/* never ends", "a.x=1;/*/"])
       expect(() => parseScript(text), text).toThrow(MilkError);
+    expect(js("/**/a.x=/* one */2;/* two\n */").get("x")).toBe(2);
+  });
+
+  it("takes as long for comments that never end as for any text of its size", () => {
+    const text = "/*".repeat(128 * 1024); // 256 KB
+    const began = performance.now();
+    expect(() => parseScript(text)).toThrow(MilkError);
+    expect(performance.now() - began).toBeLessThan(500);
   });
 });
