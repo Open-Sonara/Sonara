@@ -269,6 +269,53 @@ def test_a_preset_goes_out_and_comes_back_the_same(world: World) -> None:
     assert back == file
 
 
+def _using(*assets: str) -> dict[str, Any]:
+    kind, spec = v.layer_with("image")
+    out = document("Many pictures")
+    out["scene"]["layers"] += [
+        {"id": f"picture-{n}", "type": kind.type, "params": {spec["key"]: asset}}
+        for n, asset in enumerate(assets)
+    ]
+    return out
+
+
+def test_a_preset_names_as_many_pictures_as_a_file_carries(world: World) -> None:
+    most = catalog.catalog().limits["assets"]
+    made = [_ok(_upload(world.ana, _png(color=f"#{n:02x}7a6d")), 201)["asset"] for n in range(most + 1)]
+    error = _fails(
+        world.ana.post(f"{API}/presets", json={"document": _using(*made)}), 422, "validation_error"
+    )
+    said = [line for lines in error["details"]["fields"].values() for line in lines]
+    assert any("one picture too many" in line for line in said), error
+    # The same picture again counts once, and so every copy and export of it fits into a file.
+    _ok(world.ana.post(f"{API}/presets", json={"document": _using(*made[:most], made[0])}), 201)
+
+
+def test_an_export_that_has_to_make_pictures_smaller_waits_its_turn(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    noise = Image.effect_noise((512, 512), 90).convert("RGB")
+    data = io.BytesIO()
+    noise.save(data, "PNG")
+    asset = _ok(_upload(world.ana, data.getvalue()), 201)["asset"]
+    preset = _ok(world.ana.post(f"{API}/presets", json={"document": _using(asset)}), 201)["preset"]
+    monkeypatch.setitem(catalog.catalog().limits, "asset_bytes", 4_000)
+    monkeypatch.setattr(images, "_SHRINK_WAIT", 0.05)
+    for _ in range(2):  # two other exports are making theirs smaller
+        assert images._SHRINKING.acquire(timeout=1)
+    try:
+        error = _fails(world.ana.get(f"{API}/presets/{preset['ref']}/export"), 429, "rate_limited")
+        assert error["details"]["retry_after_s"] > 0
+    finally:
+        images._SHRINKING.release()
+        images._SHRINKING.release()
+    file = _ok(world.ana.get(f"{API}/presets/{preset['ref']}/export"))
+    (picture,) = file["assets"]
+    smaller = Image.open(io.BytesIO(base64.b64decode(picture["data"])))
+    # Steps that could not be near 4 KB were never made: only the last one, the smallest.
+    assert max(smaller.size) == 256
+
+
 def test_a_builtin_one_as_a_file(world: World) -> None:
     ref = catalog.default_ref()
     file = world.ana.get(f"{API}/presets/{ref}/export").json()

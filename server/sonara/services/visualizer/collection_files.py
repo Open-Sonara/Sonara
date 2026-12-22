@@ -179,8 +179,20 @@ def export(db: Session, user: User, collection_id: uuid.UUID) -> portable.File:
     known = collections.look_up(db, user, seen.config.refs, whole=True)
     items: list[dict[str, Any]] = []
     inside: dict[str, Any] = {}
+    # Counted before any picture is made smaller: that is the work, and a file this large can't be taken in anyway.
+    stored = [
+        found
+        for item in seen.config.items
+        if (found := known.get(item.ref)) is not None and found.row is not None
+    ]
+    if len(stored) > MAX_PRESETS:
+        raise Conflict(
+            f"A file holds at most {MAX_PRESETS} presets besides those that come with Sonara.",
+            details={"reason": "too_large", "limit": MAX_PRESETS},
+        )
     pictured = sum(bool(documents.asset_ids(f.document)) for f in known.values() if f.row is not None)
     room = min(catalog.catalog().limits["asset_bytes"], 2_000_000 // max(1, pictured))
+    made: images.Made = {}  # presets that share pictures: each is made smaller once
     for item in seen.config.items:
         found = known.get(item.ref)
         if found is None:
@@ -188,13 +200,8 @@ def export(db: Session, user: User, collection_id: uuid.UUID) -> portable.File:
         name = item.ref
         if found.row is not None:
             name = _key(found.name, inside)
-            inside[name] = images.put_in(db, found.document, most=room)
+            inside[name] = images.put_in(db, found.document, most=room, made=made)
         items.append({"preset": name, "weight": item.weight})
-    if len(inside) > MAX_PRESETS:
-        raise Conflict(
-            f"A file holds at most {MAX_PRESETS} presets besides those that come with Sonara.",
-            details={"reason": "too_large", "limit": MAX_PRESETS},
-        )
     settings = seen.config.model_dump(mode="json", include={"order", "switch", "transition", "device_types"})
     value = {"format": FORMAT, "version": VERSION, "name": seen.row.name, "description": seen.row.description,
              "items": items, **settings, "presets": inside}  # fmt: skip

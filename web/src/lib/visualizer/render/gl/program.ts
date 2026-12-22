@@ -1,30 +1,9 @@
 /** A linked shader program with named uniforms. Texture uniforms get their unit when it's linked. */
+import { Refusal, ShaderError, type ShaderLine } from "./errors";
 import { FIRST_FREE_UNIT, SHARED_SAMPLERS } from "./glsl";
 import type { GlTexture } from "./targets";
 
-export interface ShaderLine {
-  line: number;
-  message: string;
-}
-
-/** Shader text the graphics driver refused. `lines` count in the person's own code. */
-export class ShaderError extends Error {
-  constructor(
-    readonly lines: ShaderLine[],
-    readonly label: string,
-  ) {
-    super(lines[0] ? `Line ${lines[0].line}: ${lines[0].message}` : "The shader couldn’t be compiled.");
-    this.name = "ShaderError";
-  }
-}
-
-/** Something can't be shown here for a reason people should read. Never put an exception's own text into it. */
-export class Refusal extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "Refusal";
-  }
-}
+export { Refusal, ShaderError, type ShaderLine };
 
 interface Uniform {
   location: WebGLUniformLocation;

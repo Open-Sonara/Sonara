@@ -196,22 +196,27 @@ def _shown_certificate(address: network.Address) -> dict[str, Any] | None:
         return None
 
 
-def pair(db: Session, admin: User, typed: str) -> dict[str, Any]:
+def pair(db: Session, admin: User, typed: str, certificate: str | None = None) -> dict[str, Any]:
     """One step of pairing a Hue bridge: ``press_button`` until its button was pressed (it counts for 30 seconds), then ``paired`` with the
-    ``pairing`` to save it with."""
+    ``pairing`` to save it with. A bridge whose certificate Signify didn't sign is ``failed`` with ``certificate_unknown`` and
+    the ``certificate`` to compare: sent back as ``certificate``, pairing goes on with that one."""
     address = _address("hue", typed)
+    accepted = _accepted(certificate)
     _outgoing(db)
     try:
-        bridge, key = _run(hue.pair(address))
+        bridge, key = _run(hue.pair(address, accepted))
     except LightError as exc:
+        pem = exc.details.get("pem", "") if exc.code == "certificate_unknown" else ""
         return {
             "state": "failed",
             "error": _failure(exc),
-            "bridge_id": None,
-            "verified": None,
+            "bridge_id": exc.details.get("bridge_id") if pem else None,
+            "verified": False if pem else None,
             "pairing": None,
+            # Not signed by Signify: shown before the bridge is asked for a key, to be compared and sent back to go on.
+            "certificate": {**(_certificate_view(pem) or {}), "pem": pem} if pem else None,
         }
-    answer = {"error": None, "bridge_id": bridge.id, "verified": not bridge.certificate}
+    answer = {"error": None, "bridge_id": bridge.id, "verified": not bridge.certificate, "certificate": None}
     if key is None:
         return {**answer, "state": "press_button", "pairing": None}
     name = secrets.token_urlsafe(24)
@@ -342,6 +347,19 @@ def _certificate(kind: str, pem: Any) -> str:
     if len(found) > 3:
         raise ValidationFailed({"certificate": ["At most three certificates."]})
     return "".join(c.public_bytes(Encoding.PEM).decode() for c in found)
+
+
+def _accepted(pem: str | None) -> str:
+    """The one certificate of a Hue bridge somebody compared and accepted while pairing, as PEM."""
+    if not pem:
+        return ""
+    try:
+        found = x509.load_pem_x509_certificates(pem.encode())
+    except ValueError:
+        raise ValidationFailed({"certificate": ["This isn't a certificate (PEM)."]}) from None
+    if len(found) != 1:
+        raise ValidationFailed({"certificate": ["A bridge has one certificate."]})
+    return found[0].public_bytes(Encoding.PEM).decode()
 
 
 def _secret(

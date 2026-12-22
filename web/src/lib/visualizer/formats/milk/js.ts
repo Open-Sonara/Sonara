@@ -13,7 +13,9 @@ interface Token {
   v: number;
   at: number;
 }
-const TOKEN = /\s+|\/\/[^\n]*|\/\*[^]*?\*\/|(0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)|([a-z_$][\w$]*)|"([^"\\\n]*)"|'([^'\\\n]*)'|(===|!==|>>>|[-+*/%&|^=!<>]=|\+\+|--|&&|\|\||<<|>>|[-+*/%&|^=!<>?:;,.()[\]{}])/giy;
+// A comment without its end runs to the end at once (and is refused): looking for the end again from every "/*" would take
+// time that grows with the square of the text.
+const TOKEN = /\s+|\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)|(0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)|([a-z_$][\w$]*)|"([^"\\\n]*)"|'([^'\\\n]*)'|(===|!==|>>>|[-+*/%&|^=!<>]=|\+\+|--|&&|\|\||<<|>>|[-+*/%&|^=!<>?:;,.()[\]{}])/giy;
 const MOST_TOKENS = 200_000;
 const DEEPEST = 150;
 
@@ -24,6 +26,7 @@ function tokenize(text: string): Token[] {
   while (at < text.length) {
     const m = TOKEN.exec(text);
     if (!m) throw new MilkError(`“${text[at]}” doesn’t belong into converted equations`, at);
+    if (m[0].startsWith("/*") && (m[0].length < 4 || !m[0].endsWith("*/"))) throw new MilkError("A comment that never ends", at);
     if (m[1] !== undefined) out.push({ t: "n", s: m[1], v: Number(m[1]), at });
     else if (m[2] !== undefined) out.push({ t: "w", s: m[2], v: 0, at });
     else if (m[3] !== undefined || m[4] !== undefined) out.push({ t: "s", s: m[3] ?? m[4], v: 0, at });

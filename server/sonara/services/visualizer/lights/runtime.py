@@ -71,6 +71,7 @@ SHUTDOWN_S = 8.0  # less than uvicorn's twenty seconds and Compose's thirty
 PUT_BACK_AFTER_S = (0.0, 35.0, 60.0, 300.0)  # the second one: when what a crashed process held has run out
 
 IN_USE = "Somebody else's music has these lights now."
+BUSY = "Still switching the lights. Try again in a moment."
 NOBODY = "The part of Sonara that switches lights can't be reached now. Try again shortly."
 
 
@@ -233,7 +234,12 @@ class Runtime:
         return user_id in self._sessions
 
     async def _start(self, request: Request) -> dict[str, Any]:
-        async with self._locks.setdefault(request.user_id, asyncio.Lock()):
+        lock = self._locks.setdefault(request.user_id, asyncio.Lock())
+        # One switch at a time per person, and nobody waits behind it: a request that waited would hold one of the
+        # server's threads for as long as slow lamps take.
+        if lock.locked():
+            raise Conflict(BUSY, details={"reason": "busy"})
+        async with lock:
             plan = await asyncio.to_thread(store.plan_now, request)
             entry = self._sessions.get(request.user_id)
             if entry is not None and entry[0].request.device_id != request.device_id:

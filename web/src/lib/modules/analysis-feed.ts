@@ -5,6 +5,9 @@
  *
  * Every message carries `basis`, where its numbers come from. When there's nothing to analyse, that is said once, with the
  * reason, and again when it changes: a component never gets made-up numbers. Arrays are transferred, not copied.
+ *
+ * `waveform`, `left` and `right` are the sound's own shape, close to the sound itself: they're sent only when the person
+ * lets apps have it (Visualizer settings, `privacy.waveform_to_apps`, as the live socket does for readers), else null.
  */
 import type { AnalysisFrame, AnalysisHub, Subscription } from "@/lib/visualizer";
 import type { AnalysisNeeds } from "@/lib/visualizer/analysis/sources/types";
@@ -14,6 +17,7 @@ export const ANALYSIS_PER_SECOND = 60;
 /** Points of `waveform`, `left` and `right`: the newest 2,048 samples (43 ms at 48 kHz), every fourth. */
 export const WAVEFORM_POINTS = 512;
 const NEEDS: AnalysisNeeds = { levels: true, spectrum: true, waveform: true, stereo: true, tempo: true, fftSize: 2048, rate: ANALYSIS_PER_SECOND };
+const WITHOUT_WAVEFORM: AnalysisNeeds = { ...NEEDS, waveform: false };
 /** Sources take a moment to connect: before this, "nothing to analyse" isn't worth a message. */
 const NOTHING_AFTER_MS = 500;
 const NOTHING = "There’s nothing to analyse at the moment.";
@@ -50,11 +54,11 @@ function points(samples: Float32Array): Float32Array<ArrayBuffer> {
 
 const plain = (basis: AnalysisFrame["basis"]) => (basis === "simulated" ? "none" : basis);
 
-/** A frame as a message, and what to hand over with it. */
-export function analysisMessage(frame: AnalysisFrame): { message: AnalysisMessage; transfer: Transferable[] } {
+/** A frame as a message, and what to hand over with it. `withWaveform`: whether the person lets apps have the waveform. */
+export function analysisMessage(frame: AnalysisFrame, withWaveform = true): { message: AnalysisMessage; transfer: Transferable[] } {
   const bands = new Float32Array(frame.bands);
-  const waveform = frame.hasWaveform ? points(frame.waveform) : null;
-  const sides = frame.hasWaveform && frame.hasStereo;
+  const waveform = withWaveform && frame.hasWaveform ? points(frame.waveform) : null;
+  const sides = withWaveform && frame.hasWaveform && frame.hasStereo;
   const left = sides ? points(frame.waveformL) : null;
   const right = sides ? points(frame.waveformR) : null;
   const { bass, mid, treble, energy, rms, peak, flux, centroid, loudness } = frame;
@@ -104,11 +108,14 @@ export type AnalysisPost = (message: AnalysisMessage, transfer: Transferable[]) 
 export interface FeedSources {
   hub(): Promise<AnalysisHub>;
   ticker(): Promise<Pick<Ticker, "add">>;
+  /** Whether the person lets apps have the waveform. Without an answer: no. */
+  waveform?(): Promise<boolean>;
 }
 
 const page: FeedSources = {
   hub: () => import("@/lib/viz-app/hub").then((m) => m.pageHub()),
   ticker: () => import("@/lib/visualizer/render/ticker").then((m) => m.windowTicker()),
+  waveform: () => import("@/lib/viz-app/api").then((m) => m.vizApi.settings()).then((answer) => answer.settings.privacy.waveform_to_apps === true),
 };
 
 export interface AnalysisFeed {
@@ -129,6 +136,7 @@ export function startAnalysisFeed(post: AnalysisPost, sources: FeedSources = pag
   let seen = -1;
   let nothingSince: number | null = null;
   let said: string | null = null;
+  let withWaveform = false;
 
   const nothing = (now: number, reason: string | null) => {
     nothingSince ??= now;
@@ -141,7 +149,7 @@ export function startAnalysisFeed(post: AnalysisPost, sources: FeedSources = pag
 
   const tick = (now: number): boolean => {
     if (!hub || stopped) return false;
-    subscription ??= hub.subscribe(NEEDS);
+    subscription ??= hub.subscribe(withWaveform ? NEEDS : WITHOUT_WAVEFORM);
     const frame = hub.frame(now);
     const resting = hub.idle;
     if (frame.basis === "none") {
@@ -152,7 +160,7 @@ export function startAnalysisFeed(post: AnalysisPost, sources: FeedSources = pag
       if (seen === -1 && !frame.playing && resting) return rest();
       seen = frame.seq;
       nothingSince = said = null;
-      const { message, transfer } = analysisMessage(frame);
+      const { message, transfer } = analysisMessage(frame, withWaveform);
       post(message, transfer);
     }
     return resting ? rest() : true;
@@ -165,6 +173,16 @@ export function startAnalysisFeed(post: AnalysisPost, sources: FeedSources = pag
     return false;
   };
 
+  // Without the waveform until the person's answer is known; with it, the analysis is asked for again.
+  sources.waveform?.().then(
+    (allowed) => {
+      if (stopped || allowed === withWaveform) return;
+      withWaveform = allowed;
+      subscription?.stop();
+      subscription = null;
+    },
+    () => undefined,
+  );
   Promise.all([sources.hub(), sources.ticker()]).then(
     ([theHub, ticker]) => {
       if (stopped) return;

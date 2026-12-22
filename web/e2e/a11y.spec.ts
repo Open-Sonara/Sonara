@@ -91,6 +91,19 @@ for (const theme of ["dark", "light"] as const) {
             await expect(page.getByTestId("viz-opened").getByTestId("viz-preset")).toBeVisible();
             await expect(page.getByTestId("viz-presets").getByTestId("viz-preset").first()).toBeVisible();
           });
+          await visit("/visualizer?category=spectrum", "visualizer preset dialog", async () => {
+            await page.getByTestId("viz-presets").getByTestId("viz-preset-menu").first().click();
+            await page.getByTestId("viz-menu-details").click();
+            await expect(page.getByTestId("viz-preset-dialog")).toBeVisible();
+          });
+          await visit("/visualizer/collections", "visualizer collections", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Collections" })).toBeVisible()));
+          const vizCollection = (await (await page.request.post("/api/v1/visualizer/collections", { data: { name: unique("A11y collection"), config: { items: [{ ref: "builtin:aurora", weight: 1 }, { ref: "builtin:minimal", weight: 2 }], order: "weighted" } }, headers })).json()) as { id: string };
+          try {
+            await visit(`/visualizer/collections/${vizCollection.id}`, "visualizer collection", async () => void (await expect(page.getByTestId("viz-collection-items")).toBeVisible()));
+          } finally {
+            await page.request.delete(`/api/v1/visualizer/collections/${vizCollection.id}`, { headers });
+          }
+          await visit("/visualizer/rules", "visualizer rules", async () => void (await expect(page.getByTestId("viz-rules").or(page.getByText("No rules yet"))).toBeVisible()));
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));

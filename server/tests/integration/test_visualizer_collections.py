@@ -373,8 +373,14 @@ def test_a_file_of_another_version(world: World) -> None:
 def test_a_collection_that_is_too_large_for_a_file(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     made = _make(world.ana, world.preset("One"), world.preset("Two"))
     monkeypatch.setattr(collection_files, "MAX_PRESETS", 1)
+    put_in = collection_files.images.put_in
+    # Counted before any picture is made smaller: that is the work an export does.
+    monkeypatch.setattr(
+        collection_files.images, "put_in", lambda *_, **__: pytest.fail("pictures before counting")
+    )
     error = _fails(world.ana.get(f"{URL}/{made['id']}/export"), 409, "conflict")
     assert error["details"]["reason"] == "too_large"
+    monkeypatch.setattr(collection_files.images, "put_in", put_in)
     monkeypatch.setattr(collection_files, "MAX_PRESETS", 60)
     monkeypatch.setattr(registry, "BODY_IMPORT", collection_files._ROOM + 100)
     _fails(world.ana.get(f"{URL}/{made['id']}/export"), 409, "conflict")

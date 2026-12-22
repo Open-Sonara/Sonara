@@ -298,6 +298,21 @@ def test_a_device_that_does_not_answer_does_not_hold_up_the_answer(
     assert now["lights"][0]["status"] == "starting"
 
 
+def test_one_switch_at_a_time_and_nobody_waits_behind_it(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runtime, "FIRST_ANSWERS_S", 3.0)
+    home.strip.hang = True
+    asked = len(home.strip.requests)
+    first: list[Any] = []
+    switching = threading.Thread(target=lambda: first.append(home.as_ana.put(f"{LIGHTS}/session", json={})))
+    switching.start()
+    wait_for(lambda: len(home.strip.requests) > asked, 10)  # the first one is talking to the lamps
+    began = time.monotonic()
+    assert home.reason(v.as_user(home.app, "ana").put(f"{LIGHTS}/session", json={})) == "busy"
+    assert time.monotonic() - began < 1.5
+    switching.join(20)
+    assert first and first[0].status_code == 200, first
+
+
 # --- their settings -------------------------------------------------------------------------------------------------------
 
 
