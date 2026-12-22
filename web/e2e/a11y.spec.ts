@@ -45,7 +45,7 @@ for (const theme of ["dark", "light"] as const) {
       test.use({ viewport: { width, height: width === 360 ? 780 : 900 }, colorScheme: theme });
 
       test("pages, dialogs and the player have no serious or critical axe findings", async ({ page, browser, baseURL }, testInfo) => {
-        test.setTimeout(360_000); // CI's machines take about twice as long as a developer's
+        test.setTimeout(480_000); // about 3 minutes on a developer's machine, up to twice as long on CI's
         const findings: Finding[] = [];
         const mobile = width === 360;
 
