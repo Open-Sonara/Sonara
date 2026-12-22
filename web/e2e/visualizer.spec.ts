@@ -26,18 +26,19 @@ test("the visualizer: presets, favorites, off and on again, the server's setting
     await expect(page).toHaveURL(/\/visualizer$/);
     await expect(page.getByRole("heading", { level: 1, name: "Visualizer" })).toBeVisible();
 
-    const aurora = page.getByTestId("viz-presets").getByTestId("viz-preset").filter({ has: page.getByRole("heading", { name: "Aurora", exact: true }) });
-    await aurora.getByTestId("viz-favorite").click();
-    await expect(aurora.getByTestId("viz-favorite")).toHaveAttribute("aria-pressed", "true");
+    // Aurora may be in more than one row (used last, favorites, all of them): its first star.
+    const favorite = page.getByTestId("viz-presets").getByRole("button", { name: "Favorite: Aurora", exact: true }).first();
+    await favorite.click();
+    await expect(favorite).toHaveAttribute("aria-pressed", "true");
     await expect.poll(async () => ((await (await page.request.get(`${API}/presets?favorite=true`)).json()) as { items: { ref: string }[] }).items.map((p) => p.ref)).toContain("builtin:aurora");
     await page.reload();
-    await expect(aurora.getByTestId("viz-favorite")).toHaveAttribute("aria-pressed", "true");
+    await expect(favorite).toHaveAttribute("aria-pressed", "true");
 
     await patch(page, `${API}/settings`, { enabled: false });
     await page.reload();
     await expect(page.getByText("You turned the visualizer off")).toBeVisible();
     await page.getByTestId("viz-turn-on").click();
-    await expect(aurora).toBeVisible();
+    await expect(favorite).toBeVisible();
 
     await page.goto("/settings/visualizer");
     await expect(page.getByRole("switch", { name: "Visualizer" })).toBeChecked();

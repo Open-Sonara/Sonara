@@ -6,8 +6,8 @@ import { closeSidePanel, findAlbum, login, unique } from "./helpers";
  * artwork, it moves into immersive mode and ambient mode and back without starting again, and the settings page asks
  * before it switches the flash limiter off or deletes usage numbers.
  *
- * Above all, playback first: with the picture on Ultra, a preset whose shader doesn't compile, a lost graphics context and
- * a two-second stall of the main thread, the music goes on. Real audio files play on the player's decks; the page samples
+ * Above all, playback first: with the picture on Ultra, a preset whose shader doesn't compile, a lost graphics context, a
+ * two-second stall of the main thread and a picture saved from it, the music goes on. Real audio files play on the player's decks; the page samples
  * them every 50 ms: something always plays, positions only go forward, a deck only pauses at the end of its song, and the
  * gapless switch and the crossfade happen. Everything the spec changes is put back.
  */
@@ -265,9 +265,19 @@ test.describe("the visualizer in the player", () => {
       await seekToEnd(page, 4);
       await expect.poll(async () => (await playingNow(page))?.id, { timeout: 15_000 }).toBe(first[1].id);
 
-      // The broken preset, chosen in the view's list: what can't be drawn is left out and a sentence says why.
+      // A picture of this moment, saved while the music plays (drawn again at the screen's size, never with sound).
       await page.keyboard.press("Escape");
       await expect(full.getByTestId("viz-view")).toBeVisible();
+      await full.getByTestId("viz-capture-open").click();
+      const capture = page.getByRole("dialog", { name: "Save a picture or clip" });
+      await expect(capture).toBeVisible();
+      const download = page.waitForEvent("download");
+      await capture.getByTestId("viz-capture-save").click();
+      expect((await download).suggestedFilename()).toMatch(/\.png$/);
+      await expect(capture).toBeHidden();
+      await expect(full.getByTestId("viz-view")).toBeVisible();
+
+      // The broken preset, chosen in the view's list: what can't be drawn is left out and a sentence says why.
       await full.getByTestId("viz-preset-menu").click();
       const list = page.getByRole("list", { name: "Presets" });
       const option = list.getByTestId("viz-preset-option").filter({ hasText: brokenName });
@@ -361,5 +371,69 @@ test.describe("the visualizer in the player", () => {
 
     const after = await (await page.request.get(`${VIZ}/settings`)).json();
     expect(after.settings?.safety ?? after.safety).toEqual(before.settings?.safety ?? before.safety);
+  });
+
+  test("a song's timeline chooses the preset, can rest for this time, and the view saves pictures", async ({ page }) => {
+    const album = await findAlbum(page.request, 2);
+    test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const { tracks } = (await (await page.request.get(`/api/v1/albums/${album!.id}`)).json()) as { tracks: { id: string }[] };
+    const sakura = ((await (await page.request.get(`${VIZ}/presets/${encodeURIComponent("builtin:sakura")}`)).json()) as { name: string }).name;
+    const name = unique("U1 timeline");
+    const document = {
+      format: "sonara.visualizer.timeline",
+      version: 1,
+      meta: { name, description: "", author: "", license: "" },
+      recording: { title: "", artist: "", duration: 0 },
+      markers: [],
+      tracks: [{ id: "p", target: "preset", enabled: true, keys: [{ time: 0, value: "builtin:sakura", ease: "hold" }] }],
+    };
+    const made = await page.request.post(`${VIZ}/timelines`, { data: { track_id: tracks[0].id, name, enabled: true, document }, headers });
+    expect(made.status()).toBe(201);
+    const timeline = ((await made.json()) as { timeline: { id: string } }).timeline;
+    try {
+      await page.goto(`/albums/${album!.id}`);
+      await page.getByTestId("collection-play").click();
+      const bar = page.getByTestId("player-bar");
+      await expect(bar.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 20_000 });
+      await bar.getByTestId("player-visualizer-toggle").click();
+      const full = page.getByRole("dialog", { name: "Now playing" });
+      // The song's own timeline names the preset; "About this picture" says so.
+      await expect(full.getByTestId("viz-preset-menu")).toContainText(sakura, { timeout: 20_000 });
+      await full.getByTestId("viz-info-toggle").click();
+      const info = page.getByTestId("viz-info");
+      await expect(info).toContainText(`Your timeline “${name}” chose it for this song`);
+      const section = info.getByTestId("viz-timeline");
+      await expect(section).toContainText(name);
+      // Not this time: the usual order chooses; the timeline is offered to play again.
+      await section.getByRole("button", { name: "Not this time" }).click();
+      await expect(section).toContainText("No timeline plays with this song now.");
+      await expect(info).not.toContainText("Your timeline");
+      await section.getByRole("button", { name: `Play “${name}”` }).click();
+      await expect(info).toContainText(`Your timeline “${name}” chose it for this song`);
+      await page.keyboard.press("Escape");
+
+      // Save a picture or clip: a dialog of its own over the player; Escape closes only it.
+      const camera = full.getByTestId("viz-capture-open");
+      await camera.click();
+      const capture = page.getByRole("dialog", { name: "Save a picture or clip" });
+      await expect(capture).toBeVisible();
+      // Headless browsers draw without a graphics card: the lighter picture says it can't be saved.
+      await expect(capture.getByTestId("viz-capture-lite").or(capture.getByTestId("viz-capture-save"))).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(capture).toBeHidden();
+      await expect(full.getByTestId("viz-view")).toBeVisible();
+      await expect(camera).toBeFocused();
+
+      // The song's timelines page: the player makes way for it.
+      await full.getByTestId("viz-info-toggle").click();
+      await page.getByTestId("viz-timeline-make").click();
+      await expect(page).toHaveURL(new RegExp(`/visualizer/timelines/new\\?track=${tracks[0].id}`));
+      await expect(full).toBeHidden();
+      const pause = bar.getByTestId("player-play-pause");
+      if ((await pause.getAttribute("aria-label")) === "Pause") await pause.click();
+    } finally {
+      await page.request.delete(`${VIZ}/timelines/${timeline.id}`, { headers });
+    }
   });
 });

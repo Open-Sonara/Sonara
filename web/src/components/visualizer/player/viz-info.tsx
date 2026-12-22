@@ -1,15 +1,19 @@
 "use client";
 
 /**
- * Sonara Visualizer (Phase 44): "About this picture": the preset and why it shows, what the picture rests on, how it's
- * drawn right now, and the keys. In the view's menu and immersive's info panel.
+ * Sonara Visualizer (Phase 44): "About this picture": the preset and why it shows, the song's timeline (and the ones to
+ * pick for this time), what the picture rests on, how it's drawn right now, and the keys. In the view's menu and
+ * immersive's info panel.
  */
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth/auth-provider";
 import { cn } from "@/lib/utils";
 import { chipText } from "@/lib/viz-app/chip";
 import { VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
-import { loadVizSession, useVizPlayer, vizSessionLoaded } from "@/lib/viz-app/player";
+import { chooseVizTimeline, leaveVizForPage, loadVizSession, useVizPlayer, vizSessionLoaded } from "@/lib/viz-app/player";
+import { canMakeTimelines, newTimelineHref } from "@/lib/viz-app/timelines/links";
 
 export interface VizStats {
   fps: number;
@@ -99,6 +103,7 @@ export function VizInfo({ dark = false, keys = true, active = true }: { dark?: b
           </p>
         )}
       </section>
+      <VizTimelines dark={dark} />
       <section className="grid gap-1" aria-label="What it rests on">
         <h3 className={heading}>What it follows</h3>
         <p className="font-medium">{chip.label}</p>
@@ -120,10 +125,71 @@ export function VizInfo({ dark = false, keys = true, active = true }: { dark?: b
         </section>
       )}
       {vizBuilt("settings") && (
-        <Link href={VIZ_SETTINGS} className={cn("justify-self-start rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2", dark ? "text-white focus-visible:ring-white" : "text-brand-text focus-visible:ring-ring")}>
+        <Link href={VIZ_SETTINGS} onClick={leaveVizForPage} className={linkClass(dark)}>
           Visualizer settings
         </Link>
       )}
     </div>
+  );
+}
+
+const linkClass = (dark: boolean) =>
+  cn("justify-self-start rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2", dark ? "text-white focus-visible:ring-white" : "text-brand-text focus-visible:ring-ring");
+
+/**
+ * The song's visualizer timeline: the one that plays (the person's own plays by itself), "Not this time", the others to
+ * play this time (shared ones play only like this), and the song's timelines page.
+ */
+function VizTimelines({ dark }: { dark: boolean }) {
+  const info = useVizPlayer((s) => s.timeline);
+  const { user } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const make = canMakeTimelines(user);
+  if (!vizBuilt("timelines") || !info || (!info.playing && !info.offered.length && !make)) return null;
+  const { playing, offered } = info;
+  const muted = dark ? "text-white/80" : "text-muted-foreground";
+  const pick = async (id: string | null) => {
+    setBusy(true);
+    try {
+      await chooseVizTimeline(id);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const whose = (t: { mine: boolean; sharedBy: string | null }) => (t.mine ? "Yours" : t.sharedBy ? `Shared by ${t.sharedBy}` : "Shared with you");
+  return (
+    <section className="grid gap-1.5" aria-label="Timeline" data-testid="viz-timeline">
+      <h3 className={cn("text-xs font-semibold uppercase tracking-[0.08em]", muted)}>Timeline</h3>
+      {playing ? (
+        <>
+          <p className="font-medium">{playing.name}</p>
+          <p className={muted}>
+            {playing.chosen ? `${playing.mine ? "Yours" : whose(playing)}, picked for this time.` : "Yours: it plays with this song by itself."}
+          </p>
+          <Button size="sm" variant={dark ? "secondary" : "outline"} className="justify-self-start" disabled={busy} onClick={() => void pick(null)}>
+            Not this time
+          </Button>
+        </>
+      ) : (
+        (offered.length > 0 || make) && <p className={muted}>No timeline plays with this song now.</p>
+      )}
+      {offered.length > 0 && (
+        <ul className="grid gap-1" aria-label={playing ? "Other timelines for this song" : "Timelines for this song"}>
+          {offered.slice(0, 5).map((t) => (
+            <li key={t.id} className="flex min-w-0 flex-wrap items-center gap-x-2">
+              <Button size="sm" variant="ghost" className={cn("h-auto min-h-8 max-w-full justify-start px-2 text-left whitespace-normal", dark && "text-white hover:bg-white/10 hover:text-white")} disabled={busy} onClick={() => void pick(t.id)}>
+                Play “{t.name}”
+              </Button>
+              <span className={cn("text-xs", muted)}>{whose(t)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {make && (
+        <Link href={newTimelineHref(info.trackId)} onClick={leaveVizForPage} className={linkClass(dark)} data-testid="viz-timeline-make">
+          {playing || offered.length ? "Timelines for this song" : "Make a timeline for this song"}
+        </Link>
+      )}
+    </section>
   );
 }

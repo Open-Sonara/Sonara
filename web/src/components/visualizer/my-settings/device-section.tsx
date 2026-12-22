@@ -21,7 +21,7 @@ import type { PresetRef, VizDeviceSettings, VizProfile, VizQuality } from "@/lib
 import { useVizDevice } from "../player/use-viz";
 import { BACKEND_NAMES, useVizStats } from "../player/viz-info";
 import { usePlayerPresets } from "../player/viz-presets";
-import { ChoiceRow, percent, SliderRow } from "./setting-parts";
+import { ChoiceRow, percent, SliderRow, times } from "./setting-parts";
 
 type QualityModule = typeof import("@/lib/visualizer/render/quality");
 
@@ -71,6 +71,28 @@ const TIMEOUTS = [
 ];
 
 const EFFECTS = ["None", "The cheap ones", "All", "All at full resolution"];
+
+/** The picture's size at most, in pixels (the profiles' own values among them). */
+const PIXELS = [
+  { value: 500_000, label: "0.5 million" },
+  { value: 700_000, label: "0.7 million" },
+  { value: 1_000_000, label: "1 million (about HD)" },
+  { value: 2_100_000, label: "2.1 million (Full HD)" },
+  { value: 4_200_000, label: "4.2 million" },
+  { value: 8_400_000, label: "8.4 million (4K)" },
+  { value: 16_800_000, label: "16.8 million" },
+  { value: 33_000_000, label: "33 million (8K)" },
+];
+const TEXTURES = [256, 512, 1024, 2048, 4096, 8192];
+const FFT_SIZES: VizQuality["fft_size"][] = [512, 1024, 2048, 4096, 8192, 16384];
+
+/** A select's choices, with the stored value among them when it's none of the usual ones. */
+function choicesWith(options: { value: number; label: string }[], value: number, label: (v: number) => string): { value: string; label: string }[] {
+  const all = options.some((o) => o.value === value) ? options : [...options, { value, label: label(value) }].sort((a, b) => a.value - b.value);
+  return all.map((o) => ({ value: String(o.value), label: o.label }));
+}
+
+const pixelsLabel = (v: number) => `${Number((v / 1_000_000).toFixed(1)).toLocaleString()} million`;
 
 function describe(m: Measured): string {
   const backend = BACKEND_NAMES[m.backend ?? ""] ?? "nothing";
@@ -207,16 +229,95 @@ function Sync({ device, save }: { device: VizDeviceSettings; save: (s: VizDevice
   );
 }
 
-function CustomQuality({ device, save, quality }: { device: VizDeviceSettings; save: (s: VizDeviceSettings) => void; quality: VizQuality }) {
+export function CustomQuality({ device, save, quality }: { device: VizDeviceSettings; save: (s: VizDeviceSettings) => void; quality: VizQuality }) {
   const set = (changes: Partial<VizQuality>) => save({ ...device, quality: { ...quality, ...changes } });
   return (
     <div className="grid gap-5 border-l-2 pl-4" data-testid="viz-custom-quality">
       <SliderRow label="Frames a second, at most" value={quality.max_fps} min={10} max={240} step={1} format={(v) => String(Math.round(v))} onCommit={(max_fps) => set({ max_fps: Math.round(max_fps) })} />
       <SliderRow label="Resolution" hint="Of the screen’s own." value={quality.scale} min={0.25} max={1} step={0.05} format={percent} onCommit={(scale) => set({ scale })} />
+      <SliderRow
+        label="Sharpness on dense screens, at most"
+        hint="Pixels for each point of the screen, on screens that have more than one (high-DPI, Retina). More is sharper and costs more."
+        value={quality.max_ratio}
+        min={0.5}
+        max={4}
+        step={0.25}
+        format={times}
+        onCommit={(max_ratio) => set({ max_ratio })}
+        testId="viz-custom-max-ratio"
+      />
+      <FormField label="Picture size, at most" hint="In pixels. A larger window shows a softer picture beyond this.">
+        {(c) => (
+          <SelectField
+            {...c}
+            className="max-w-xs"
+            value={String(quality.max_pixels)}
+            onValueChange={(v) => set({ max_pixels: Number(v) })}
+            options={choicesWith(PIXELS, quality.max_pixels, pixelsLabel)}
+            data-testid="viz-custom-max-pixels"
+          />
+        )}
+      </FormField>
       <SliderRow label="Particles, at most" value={quality.particles} min={0} max={300_000} step={500} format={(v) => Math.round(v).toLocaleString()} onCommit={(particles) => set({ particles: Math.round(particles) })} />
       <SliderRow label="Effects" value={quality.effects} min={0} max={3} step={1} format={(v) => EFFECTS[Math.round(v)] ?? ""} onCommit={(effects) => set({ effects: Math.round(effects) })} />
       <SliderRow label="Detail of 3D scenes" value={quality.detail_3d} min={0} max={1} step={0.05} format={percent} onCommit={(detail_3d) => set({ detail_3d })} />
+      <SliderRow
+        label="Detail of drawn effects"
+        hint="How finely shader scenes, gradients and auroras are worked out. Over 100 % costs a lot."
+        value={quality.shader_steps}
+        min={0.25}
+        max={2}
+        step={0.05}
+        format={percent}
+        onCommit={(shader_steps) => set({ shader_steps })}
+        testId="viz-custom-shader-steps"
+      />
+      <FormField label="Images in the picture, at most" hint="The size covers and images are drawn at, in pixels on their longer side.">
+        {(c) => (
+          <SelectField
+            {...c}
+            className="max-w-xs"
+            value={String(quality.texture_size)}
+            onValueChange={(v) => set({ texture_size: Number(v) })}
+            options={choicesWith(
+              TEXTURES.map((t) => ({ value: t, label: `${t.toLocaleString()} px` })),
+              quality.texture_size,
+              (t) => `${t.toLocaleString()} px`,
+            )}
+            data-testid="viz-custom-texture-size"
+          />
+        )}
+      </FormField>
+      <FormField label="Detail of the sound" hint="How finely the music is split into frequencies. Finer shows more of it and reacts a little later.">
+        {(c) => (
+          <SelectField
+            {...c}
+            className="max-w-xs"
+            value={String(quality.fft_size)}
+            onValueChange={(v) => set({ fft_size: Number(v) as VizQuality["fft_size"] })}
+            options={FFT_SIZES.map((n, i) => ({ value: String(n), label: `${(n / 2).toLocaleString()} bands${i === 0 ? " (coarsest)" : i === FFT_SIZES.length - 1 ? " (finest)" : ""}` }))}
+            data-testid="viz-custom-fft-size"
+          />
+        )}
+      </FormField>
+      <SliderRow
+        label="Listening, times a second"
+        hint="How often the picture reads the music. More follows it more closely."
+        value={quality.analysis_rate}
+        min={10}
+        max={240}
+        step={1}
+        format={(v) => String(Math.round(v))}
+        onCommit={(analysis_rate) => set({ analysis_rate: Math.round(analysis_rate) })}
+        testId="viz-custom-analysis-rate"
+      />
       <SwitchRow className="py-0" title="Smooth edges" control={(c) => <Switch {...c} checked={quality.antialias} onCheckedChange={(antialias) => set({ antialias })} />} />
+      <SwitchRow
+        className="py-0"
+        title="Both presets move while one changes into the next"
+        description="Off: the one that goes stands still meanwhile, which costs less."
+        control={(c) => <Switch {...c} checked={quality.live_transitions} onCheckedChange={(live_transitions) => set({ live_transitions })} data-testid="viz-custom-live-transitions" />}
+      />
     </div>
   );
 }

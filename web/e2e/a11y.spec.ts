@@ -112,6 +112,12 @@ for (const theme of ["dark", "light"] as const) {
             try {
               await visit("/visualizer/timelines", "visualizer timelines", async () => void (await expect(page.getByTestId("viz-timelines")).toBeVisible()));
               await visit(`/visualizer/timelines/${timeline.timeline.id}`, "visualizer timeline editor", async () => {
+                if (mobile) {
+                  // Narrower than the strip needs: the list is the editor.
+                  await page.getByTestId("viz-entry-row").first().click();
+                  await expect(page.getByTestId("viz-entry-form")).toBeVisible();
+                  return;
+                }
                 await page.getByTestId("viz-timeline-marker").first().click();
                 await expect(page.getByTestId("viz-entry-form")).toBeVisible();
                 await page.getByTestId("viz-timeline-list-toggle").click();
@@ -421,6 +427,16 @@ for (const theme of ["dark", "light"] as const) {
             await expect(page.getByTestId("viz-adjust")).toBeVisible();
             await audit(page, "visualizer: adjust", findings);
             await page.keyboard.press("Escape");
+            // About this picture, with the song's Timeline section; then "Save a picture or clip".
+            await full.getByTestId("viz-info-toggle").click();
+            await expect(page.getByTestId("viz-timeline")).toBeVisible();
+            await audit(page, "visualizer: about this picture", findings);
+            await page.keyboard.press("Escape");
+            await full.getByTestId("viz-capture-open").click();
+            await expect(page.getByRole("dialog", { name: "Save a picture or clip" })).toBeVisible();
+            await audit(page, "visualizer: save a picture or clip", findings);
+            await page.keyboard.press("Escape");
+            await expect(page.getByRole("dialog", { name: "Save a picture or clip" })).toBeHidden();
             await full.getByTestId("viz-open-immersive").click();
             await expect(page.getByTestId("viz-immersive")).toBeVisible();
             await audit(page, "visualizer: immersive", findings);

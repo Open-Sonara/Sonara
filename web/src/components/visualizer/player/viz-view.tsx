@@ -5,7 +5,7 @@
  * the preset (a menu to choose another), immersive and ambient, and "About this picture". The queue and the lyrics stay
  * beside it as they are beside the artwork.
  */
-import { ChevronDown, Info, Maximize, MoonStar, SunMedium } from "lucide-react";
+import { Camera, ChevronDown, Info, Maximize, MoonStar, SunMedium } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { PlayerButton } from "@/components/player/player-controls";
 import { useReducedMotion } from "@/lib/timemachine/motion";
 import { cn } from "@/lib/utils";
+import { openVizCapture } from "@/lib/viz-app/capture/open";
 import { VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
-import { openViz, useVizPlayer } from "@/lib/viz-app/player";
+import { leaveVizForPage, openViz, useVizPlayer, vizCaptureSource } from "@/lib/viz-app/player";
 import { VizAdjust } from "./viz-adjust";
 import { retryShown, VizChip } from "./viz-chip";
 import { useVizKeys } from "./viz-controls";
@@ -67,7 +68,13 @@ export function VizFirstHint({ dark = false, className }: { dark?: boolean; clas
           Got it
         </Button>
         {vizBuilt("settings") && (
-          <Link href={VIZ_SETTINGS} onClick={dismissVizHint} className={cn("rounded-sm text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2", dark ? "text-white focus-visible:ring-white" : "text-brand-text focus-visible:ring-ring")}>
+          <Link
+            href={VIZ_SETTINGS}
+            onClick={() => {
+              dismissVizHint();
+              leaveVizForPage();
+            }}
+            className={cn("rounded-sm text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2", dark ? "text-white focus-visible:ring-white" : "text-brand-text focus-visible:ring-ring")}>
             Settings
           </Link>
         )}
@@ -121,8 +128,19 @@ export function VizView({ className }: { className?: string }) {
     <div className="mx-auto grid w-full max-w-[min(26rem,62vh)] gap-2" data-testid="viz-view">
       <div className={cn("relative", className)}>
         <VizSurface place="view" className="size-full rounded-2xl" insets={{ top: 40, right: 0, bottom: 0, left: 0 }} />
-        <div className="absolute inset-x-2 top-2 flex min-w-0">
+        <div className="absolute inset-x-2 top-2 flex min-w-0 items-start gap-2">
           <VizChip dark />
+          {vizBuilt("capture") && (
+            <button
+              type="button"
+              aria-label="Save a picture or clip"
+              className="ml-auto grid size-7 shrink-0 place-items-center rounded-full bg-black/55 text-white outline-none backdrop-blur-sm transition-colors hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => openVizCapture(vizCaptureSource, "picture")}
+              data-testid="viz-capture-open"
+            >
+              <Camera className="size-3.5" aria-hidden />
+            </button>
+          )}
         </div>
         <VizFirstHint dark className="absolute inset-x-2 bottom-2" />
       </div>

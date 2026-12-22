@@ -9,6 +9,7 @@
  */
 import { create } from "zustand";
 import { useUiStore } from "@/stores/ui-store";
+import type { CaptureSource } from "./capture/record";
 import type { PresetRef } from "./types";
 
 /** Where the picture can be. `view`: in the full-screen player instead of the artwork. */
@@ -78,6 +79,21 @@ export interface VizConsent {
   name: string;
 }
 
+/** A visualizer timeline of the song that plays (`lib/viz-app/timelines/play.ts`). */
+export interface VizTimelineRef {
+  id: string;
+  name: string;
+  mine: boolean;
+  sharedBy: string | null;
+}
+
+/** The timeline that plays with the song, and the ones the person could pick for this time (shared ones play only then). */
+export interface VizTimelineInfo {
+  trackId: string;
+  playing: (VizTimelineRef & { chosen: boolean }) | null;
+  offered: VizTimelineRef[];
+}
+
 export interface VizPlayerState {
   /** Where the picture is open, or null. */
   mode: VizPlace | null;
@@ -109,6 +125,8 @@ export interface VizPlayerState {
   quick: VizQuickControl[];
   /** Back in the view from immersive or ambient: the view gives the keyboard's focus to the button that opened it. */
   back: "immersive" | "ambient" | null;
+  /** Timelines of the song that plays, or null before anything is known. */
+  timeline: VizTimelineInfo | null;
 }
 
 const INITIAL: VizPlayerState = {
@@ -129,6 +147,7 @@ const INITIAL: VizPlayerState = {
   hosts: 0,
   quick: [],
   back: null,
+  timeline: null,
 };
 
 export const useVizPlayer = create<VizPlayerState>()(() => ({ ...INITIAL }));
@@ -143,13 +162,17 @@ export function resetVizStatus(): void {
 
 type SessionModule = typeof import("./session");
 let loading: Promise<SessionModule> | null = null;
+let loaded: SessionModule | null = null;
 
 /** The session's module; the engine comes with it. Loaded once; a failed load is tried again next time. */
 export function loadVizSession(): Promise<SessionModule> {
-  loading ??= import("./session").catch((error: unknown) => {
-    loading = null;
-    throw error;
-  });
+  loading ??= import("./session").then(
+    (module) => (loaded = module),
+    (error: unknown) => {
+      loading = null;
+      throw error;
+    },
+  );
   return loading;
 }
 
@@ -227,4 +250,54 @@ export async function playVizCollection(id: string, cause: VizCause = "person"):
   } catch {
     // As above: the picture says it.
   }
+}
+
+/**
+ * Plays a timeline with the song this time (`null`: none this time), or goes back to what plays by itself (`undefined`).
+ * Shared timelines play only like this.
+ */
+export async function chooseVizTimeline(id: string | null | undefined): Promise<void> {
+  try {
+    const { vizSession } = await loadVizSession();
+    await vizSession().chooseTimeline(id);
+  } catch {
+    // Then what played goes on.
+  }
+}
+
+/** What "Save a picture or clip" saves from (`openVizCapture`): the picture on screen now, or null. */
+export function vizCaptureSource(): CaptureSource | null {
+  try {
+    return loaded?.vizSession().captureSource() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A link in the picture to a page: the picture and the full-screen player make way for it. */
+export function leaveVizForPage(): void {
+  closeViz({ all: true, keepPlayer: true });
+  if (useUiStore.getState().fullScreenPlayerOpen) useUiStore.getState().setFullScreenPlayerOpen(false);
+}
+
+// --- realtime events, for the session --------------------------------------------------------------------------------
+
+/** A `visualizer` realtime event, or null after a reconnect (anything may have changed). */
+export type VizEvent = { type: string; payload?: Record<string, unknown> | null } | null;
+const eventListeners = new Set<(event: VizEvent) => void>();
+
+/** Called by `./realtime.ts` for every event of the `visualizer` channel, and with null after a reconnect. */
+export function heardVizEvent(event: VizEvent): void {
+  for (const listener of [...eventListeners]) {
+    try {
+      listener(event);
+    } catch {
+      // One listener's trouble isn't the next one's.
+    }
+  }
+}
+
+export function onVizEvent(listener: (event: VizEvent) => void): () => void {
+  eventListeners.add(listener);
+  return () => eventListeners.delete(listener);
 }

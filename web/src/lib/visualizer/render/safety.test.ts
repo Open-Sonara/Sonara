@@ -125,7 +125,8 @@ function pattern(value: (t: number, x: number, y: number) => number, options: { 
 /** Lines `width` parts wide every `every` parts, `at` parts on. */
 const line = (p: number, at: number, every: number, width: number) => (((p - at) % every) + every) % every < width;
 
-describe("flash limiter", () => {
+// Each test runs the limiter's model over seconds of picture: about 2 s on its own, longer on a busy machine.
+describe("flash limiter", { timeout: 30_000 }, () => {
   it.each([4, 6, 10, 15, 25])("holds a picture that flashes %i times a second under three", (hz) => {
     for (const fps of [30, 60, 144]) expect(flashes(run(blink(hz), { fps }).shown, fps)).toBeLessThanOrEqual(3);
     // After the first second nearly nothing is left of it.
