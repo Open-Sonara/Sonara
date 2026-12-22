@@ -16,7 +16,7 @@ import { LIMITS } from "@/lib/visualizer/scene/limits";
 import { FLASHING, MOTIONS, type Flashing, type Motion, type PresetMeta } from "@/lib/visualizer/scene/types";
 import { setAccessibility, setMeta } from "@/lib/viz-app/editor/edit";
 import { FLASHING_WORDS, MOTION_WORDS, type FloorFacts } from "@/lib/viz-app/editor/facts";
-import { problemsAt } from "@/lib/viz-app/editor/fields";
+import { problemsAt, sentence } from "@/lib/viz-app/editor/fields";
 import type { VizCategory } from "@/lib/viz-app/types";
 import { useEditor } from "./context";
 import { Refused, Section } from "./parts";
@@ -47,7 +47,7 @@ function TextField({ id, label, value, max, onCommit, problems, long, hint, opti
       {long ? <Textarea {...common} rows={3} onChange={(e) => setText(e.target.value)} /> : <Input {...common} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} />}
       {problems.length > 0 && (
         <p id={`${id}-error`} className="text-[0.8rem] text-destructive" role="alert">
-          {problems.join(" ")}
+          {sentence(problems)}
         </p>
       )}
       {hint && (

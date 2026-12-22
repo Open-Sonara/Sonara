@@ -8,7 +8,7 @@ import type { DeviceStatus, LightKind, LightSession, LightSettings, LightsAnswer
 export const KIND_WORDS: Record<LightKind, { label: string; address: string; help: string }> = {
   wled: { label: "WLED", address: "http://192.168.1.50", help: "An LED strip or matrix with WLED, in your own network." },
   home_assistant: { label: "Home Assistant", address: "https://homeassistant.local:8123", help: "Lamps Home Assistant has, with a long-lived access token of its own." },
-  hue: { label: "Philips Hue", address: "192.168.1.20", help: "A Hue bridge in your network, paired by pressing its button. Its Entertainment areas are used." },
+  hue: { label: "Philips Hue", address: "192.168.1.20", help: "A Hue bridge in your network, paired by pressing its button. Its lamps, rooms and zones follow the mood with slow fades (Hue entertainment mode isn’t used)." },
   openrgb: { label: "OpenRGB", address: "192.168.1.30:6742", help: "The lights of a computer (keyboard, case, memory) through OpenRGB’s server, in your own network." },
 };
 

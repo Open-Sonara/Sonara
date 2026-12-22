@@ -29,7 +29,7 @@ const REASONS: Record<string, string> = {
   embed: "It plays an embedded video, whose sound can’t be analysed.",
   device: "It plays on another device.",
   elsewhere: "Its page isn’t sending what it hears.",
-  ios: "On iPhone and iPad the sound can only be analysed with Sound processing switched on.",
+  ios: "On iPhone and iPad the sound can only be analysed with “Equalizer, crossfades and volume normalization” switched on in its Playback settings.",
   no_web_audio: "Its browser can’t analyse sound.",
   not_started: "Its analysis starts with the next song.",
   silent: "Only silence comes from it.",

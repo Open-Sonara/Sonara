@@ -17,6 +17,9 @@ export interface EditorStart {
   doc: Doc;
   /** What the server has (null for a new one). */
   saved: Doc | null;
+  /** For a new one: what it holds before anybody changed it (the blank preset, or the copy it starts from). Leaving that
+   * loses nothing, so it isn't an unsaved change. */
+  base?: Doc;
   version: number;
 }
 
@@ -32,7 +35,8 @@ export function useEditorState(start: EditorStart, user: string) {
   const [version, setVersion] = useState(start.version);
   const [draftKept, setDraftKept] = useState(true);
   const doc = history.present;
-  const dirty = useMemo(() => !same(doc, saved), [doc, saved]);
+  const base = start.base ?? null;
+  const dirty = useMemo(() => !same(doc, saved ?? base), [doc, saved, base]);
 
   /** A change as one undo step; changes with the same `key` within a second are one step (a slider being dragged). */
   const change = useCallback((fn: Change, key?: string) => {

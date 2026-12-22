@@ -319,7 +319,7 @@ test.describe("an interface-only module from the registry (answered here)", () =
     await expect(custom.getByTestId("module-component").first()).toContainText("Neon bars");
     await expect(custom.getByTestId("module-component").first()).toContainText("Seek bar");
     await expect(custom.getByTestId("module-assets")).toContainText("0 of 6 here");
-    await expect(custom.getByTestId("module-assets-state")).toContainText("ui:custom_code isn’t granted");
+    await expect(custom.getByTestId("module-assets-state")).toContainText("the permission for them (ui:custom_code, or visualizer:extend for presets) isn’t granted");
     await expect(page.getByTestId("enable-reason")).toContainText("Grant or deny every requested permission first (1 left).");
 
     // Grant ui:custom_code (explained plainly), then enable.

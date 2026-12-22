@@ -319,6 +319,15 @@ What a person listens to, what the library holds and how the server does, in the
 - Statistics cards, sharing with people on the server, links without an account, a public profile and cards on other websites, all without private sessions and hidden music and off until someone turns them on; scrobbling to ListenBrainz, compatible servers and Last.fm.
 - Deleting chosen plays so that they stay deleted, limits for how long things are kept, weekly checks of the counts, Flow triggers and steps with six templates, `insights:extend` extensions and `insights.*` events for modules, and the Vault.
 
+## Phase 44 — Sonara Visualizer (§59)
+Pictures that follow the music, drawn by the browser with Sonara's own engine: in the player, immersive and ambient, on other screens, in streaming software and on lights, with presets, collections, rules and timelines in the Visualizer center (`/visualizer`). Playback always comes first, and every picture is held to at most three flashes a second. Released in 1.16.0.
+- One engine without a framework for the website and the desktop app: what the player plays after the equalizer, the server's stored analysis where the browser can't hear the song (iPhone and iPad, embedded players, another device), WebGL 2, Canvas 2D or a lightweight picture, quality per device, a watchdog, and the flash limiter as the last step of every picture.
+- 28 presets from layers of every kind (spectrum, waveform, spectrogram, meters, particles, shapes, fluid, shaders, MilkDrop, 3D scenes, covers, text, lyrics, the music video), 15 effects, 12 transitions and colors from eight sources.
+- The gallery, a preset editor with layers, mappings to the music, a node graph and shader code, and presets as files: MilkDrop, Butterchurn, Shadertoy and ISF, drawn by Sonara's own renderer, with the original kept.
+- Collections that take turns, rules with "Why this one?", timelines for one recording, pictures and silent clips, settings per person and per device.
+- Displays on another screen, overlays for streaming software, programs with a key over `/ws/visualizer`, and lights (WLED, Home Assistant, Philips Hue, OpenRGB) that change at most three times a second and go back to how they were.
+- Sonara Flow, themes, modules (presets, file readers, module visualizers, `audio.analysis`), templates, the Vault, Insights, Rewind as visuals, and a look of their own for playlists, Collections, Blends, eras and chapters, also one a Blend shares with its members.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 

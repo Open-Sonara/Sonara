@@ -37,8 +37,8 @@ test("presets: search and kinds, adjusting and restoring, an import checked befo
     const all = page.getByTestId("viz-presets");
     await expect(all.getByTestId("viz-preset").first()).toBeVisible();
 
-    // A search narrows the grid and says how many fit; "Clear all" goes back.
-    await page.getByRole("searchbox", { name: "Search presets" }).fill("minimal");
+    // A search narrows the grid and says how many fit; "Clear all" goes back. (Tags count too: "minimal" finds Pulse as well.)
+    await page.getByRole("searchbox", { name: "Search presets" }).fill("orrery");
     await expect(page.getByTestId("viz-found")).toHaveText("1 preset");
     await expect(all.getByTestId("viz-preset")).toHaveCount(1);
     await page.getByRole("button", { name: "Clear all" }).click();
@@ -54,7 +54,9 @@ test("presets: search and kinds, adjusting and restoring, an import checked befo
 
     // Adjusting saves for the person as they go; "Restore its own settings" puts it back.
     await call(page, "patch", `${MINIMAL}/marks`, { controls: null });
-    const minimal = all.getByTestId("viz-preset").filter({ has: page.getByRole("heading", { name: "Minimal", exact: true }) });
+    // A card by its name: the title of its button (its heading is "Start Minimal" while something plays here, "Minimal" otherwise).
+    const card = (title: string) => all.getByTestId("viz-preset").filter({ has: page.getByTitle(title, { exact: true }) });
+    const minimal = card("Minimal");
     await minimal.getByTestId("viz-preset-menu").click();
     await page.getByTestId("viz-menu-adjust").click();
     const dialog = page.getByTestId("viz-preset-dialog");
@@ -84,7 +86,7 @@ test("presets: search and kinds, adjusting and restoring, an import checked befo
     await expect(page.getByTestId("viz-opened").getByRole("heading", { name })).toBeVisible();
 
     // Deleted with undo: it goes to the recycle bin and comes back.
-    const mine = all.getByTestId("viz-preset").filter({ has: page.getByRole("heading", { name, exact: true }) });
+    const mine = card(name);
     await mine.getByTestId("viz-preset-menu").click();
     await page.getByTestId("viz-menu-delete").click();
     await expect(mine).toHaveCount(0);
@@ -126,8 +128,11 @@ test("collections: made, filled from the gallery, put in another order with the 
     await page.getByTestId("viz-collection-save").click();
     await expect(page.getByTestId("viz-collection-save")).toBeDisabled();
 
-    const saved = (await (await page.request.get(`${API}/collections/${id}`)).json()) as { config: { order: string; items: { ref: string; weight: number }[] } };
-    expect(saved.config.order).toBe("weighted");
+    // The button is disabled while the save is under way too: what counts is what the server has.
+    type Saved = { config: { order: string; items: { ref: string; weight: number }[] } };
+    const stored = async () => (await (await page.request.get(`${API}/collections/${id}`)).json()) as Saved;
+    await expect.poll(async () => (await stored()).config.order).toBe("weighted");
+    const saved = await stored();
     expect(saved.config.items[1].ref).toBe(first);
     expect(saved.config.items.find((i) => i.ref === "builtin:aurora")?.weight).toBe(2);
 

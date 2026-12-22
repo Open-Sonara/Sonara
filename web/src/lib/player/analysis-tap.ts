@@ -17,7 +17,7 @@ export type AnalysisSupport = { state: "ready" | "pending" | "unavailable"; reas
 
 /** Why there's no live analysis on iPhone and iPad while the sound doesn't go through Web Audio. */
 export const NO_SOUND_PROCESSING =
-  "On iPhone and iPad the music plays without Web Audio, so that it keeps playing in the background. Sound processing can be turned on in Settings → Sound; the music then stops when the browser leaves the screen.";
+  "On iPhone and iPad the music plays without Web Audio, so that it keeps playing in the background. It goes through Web Audio once “Equalizer, crossfades and volume normalization” is on in Settings → Playback, under “On this iPhone or iPad”; the music then stops when the browser leaves the screen.";
 export const NO_WEB_AUDIO = "This browser doesn’t offer the Web Audio API.";
 
 let tap: AnalysisTap | null = null;

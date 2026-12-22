@@ -168,7 +168,9 @@ export function VizView({ className }: { className?: string }) {
                 <SunMedium className="size-4" aria-hidden />
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto">
+            {/* Upward, over the picture and lower than its own buttons at the top, so it never half-covers the song's buttons
+                under the toolbar (a phone has little room below); longer lists scroll. */}
+            <PopoverContent side="top" align="end" className="max-h-[min(var(--radix-popover-content-available-height),15rem)] w-72 overflow-y-auto">
               <VizAdjust />
             </PopoverContent>
           </Popover>

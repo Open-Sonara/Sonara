@@ -24,7 +24,7 @@ const BECAUSE: Record<WhyCode, string | null> = {
   embed: "The song plays as an embedded video, and browsers don’t give its sound to other pages.",
   device: "The song plays on another device.",
   elsewhere: "The sound doesn’t come from Sonara’s player, so it can’t be analysed here.",
-  ios: "On iPhone and iPad live analysis needs “Sound processing” in Settings → Sound, and the music then stops when the browser leaves the screen.",
+  ios: "On iPhone and iPad live analysis needs “Equalizer, crossfades and volume normalization” in Settings → Playback (under “On this iPhone or iPad”), and the music then stops when the browser leaves the screen.",
   no_web_audio: "This browser doesn’t offer the Web Audio API.",
   not_started: "Live analysis begins with the first song that plays here.",
   silent: "Only silence arrives: this part of the song is silent, or the storage it comes from doesn’t let browsers analyse its files (CORS).",

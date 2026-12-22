@@ -66,7 +66,7 @@ export function spectrumSupport(): { state: "ready" | "pending" | "unavailable";
   if (typeof window !== "undefined" && !usesSoundProcessing())
     return {
       state: "unavailable",
-      reason: "On iPhone and iPad the music plays without Web Audio unless sound processing is on (Settings → Sound), so components get no spectrum.",
+      reason: "On iPhone and iPad the music plays without Web Audio unless “Equalizer, crossfades and volume normalization” is on (Settings → Playback, “On this iPhone or iPad”), so components get no spectrum.",
     };
   return { state: "pending", reason: null };
 }

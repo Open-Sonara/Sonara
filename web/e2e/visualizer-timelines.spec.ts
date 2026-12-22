@@ -65,9 +65,10 @@ test("a timeline from a song's menu: markers, a preset track, keyboard, undo, sa
     await expect(page.getByTestId("viz-timeline-marker").filter({ hasText: "Opening" })).toBeVisible();
     await expect(page.getByTestId("viz-timeline-name")).toHaveValue(name);
 
-    // The same in the list of everything.
+    // The same in the list of everything: the marker and the preset's key (where the server has FFmpeg, the stored
+    // analysis's proposals are listed too).
     await page.getByTestId("viz-timeline-list-toggle").click();
-    await expect(page.getByTestId("viz-entry-list").getByTestId("viz-entry-row")).toHaveCount(2);
+    await expect(page.getByTestId("viz-entry-list").getByTestId("viz-entry-row").filter({ hasNotText: "Proposal" })).toHaveCount(2);
 
     // The list: switched off, then deleted.
     await page.goto("/visualizer/timelines");

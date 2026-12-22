@@ -51,9 +51,9 @@ function Ready({ presetRef, detail, source, user }: { presetRef: PresetRef | nul
     if (found && !same(found.doc, base)) {
       // Made from what is saved now: it comes back by itself. From an older version: offered.
       const fits = !detail || found.version === detail.version;
-      return { start: { key, doc: fits ? found.doc : base, saved, version }, draft: { doc: found.doc, instead: base, at: found.at, older: !fits } };
+      return { start: { key, doc: fits ? found.doc : base, saved, version, base }, draft: { doc: found.doc, instead: base, at: found.at, older: !fits } };
     }
-    return { start: { key, doc: base, saved, version }, draft: null };
+    return { start: { key, doc: base, saved, version, base }, draft: null };
   });
   return (
     <Editor
