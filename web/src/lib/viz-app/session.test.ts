@@ -740,3 +740,153 @@ describe("this device's quality and the theme's transition", () => {
     expect(stage().shows[1]).toMatchObject({ ref: "builtin:halo", transition: { type: "diagonal", duration: 1.5 } });
   });
 });
+
+describe("a module's visualizer in the picture", () => {
+  const waves = { moduleId: "io.example.waves", componentId: "field", title: "Wave field", moduleName: "Waves" };
+  const WAVES = "module:io.example.waves:field";
+
+  it("shows instead of the preset while the stage rests, tells others of no preset, and a preset brings the stage back", async () => {
+    server.pick.mockResolvedValue(picked("builtin:halo"));
+    const session = start();
+    session.place(document.createElement("div"), "view");
+    await until(() => stage()?.shows.length === 1);
+    live.livePreset.mockClear();
+    live.liveReport.mockClear();
+    stage().pause.mockClear();
+    stage().resume.mockClear();
+    expect(await session.chooseModule(waves)).toBe("done");
+    expect(stage().pause).toHaveBeenCalled();
+    expect(stage().resume).not.toHaveBeenCalled();
+    expect(useVizPlayer.getState().module).toEqual({ ref: WAVES, ...waves });
+    expect(useVizPlayer.getState().why).toBe("You chose it.");
+    expect(useVizPlayer.getState().quick).toEqual([]);
+    // The server's refs are presets': live and reports carry none for it.
+    expect(live.livePreset).toHaveBeenCalledWith(null);
+    expect(live.liveReport).toHaveBeenCalledWith(expect.objectContaining({ event: "preset", preset_ref: null, previous_preset_ref: "builtin:halo", cause: "person" }));
+    expect(JSON.stringify(live.liveReport.mock.calls)).not.toContain("io.example.waves");
+    // Nothing of a sandboxed frame can be saved, and the label names it.
+    expect(session.captureSource()).toBeNull();
+    expect(session.label()).toContain("Wave field");
+    // Choosing it again changes nothing.
+    expect(await session.chooseModule(waves)).toBe("done");
+    expect(live.liveReport).toHaveBeenCalledTimes(1);
+    // A preset: the stage draws again with it, at once.
+    expect(await session.choose("builtin:minimal")).toBe("done");
+    expect(stage().resume).toHaveBeenCalledTimes(1);
+    expect(useVizPlayer.getState().module).toBeNull();
+    expect(stage().shows.at(-1)).toMatchObject({ ref: "builtin:minimal", deliberate: true });
+    expect(live.liveReport).toHaveBeenLastCalledWith(expect.objectContaining({ event: "preset", preset_ref: "builtin:minimal", previous_preset_ref: null }));
+    expect(made.stages).toHaveLength(1);
+  });
+
+  it("is held like the person's choice: rules and the song's timeline don't take its place, and it comes back on this device", async () => {
+    server.pick.mockResolvedValue(picked("builtin:halo"));
+    timelineServer.forTracks.mockResolvedValue({ items: [{ track_id: "t1", plays: "tl1", timelines: [ref("tl1", "Build-up")] }] });
+    timelineServer.get.mockResolvedValue(detail("tl1", "Build-up", timelineDoc([0, "builtin:vinyl"], [20, "builtin:minimal"])));
+    const session = start();
+    session.update({ settings: { ...settings, keep_choice: "always" } });
+    session.place(document.createElement("div"), "view");
+    await until(() => stage()?.shows.length === 1);
+    expect(stage().shows[0].ref).toBe("builtin:vinyl");
+    await session.chooseModule(waves);
+    // The song's timeline reaches its next key: the module stays.
+    hub.position = 21;
+    stage().onChoice("preset", "builtin:minimal");
+    await settle();
+    await settle();
+    expect(stage().shows).toHaveLength(1);
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    // The next song's rule doesn't either.
+    server.pick.mockResolvedValue(picked("builtin:aurora"));
+    session.update({ track: track("t2") });
+    await settle();
+    await settle();
+    expect(stage().shows).toHaveLength(1);
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    expect(JSON.parse(localStorage.getItem("sonara.visualizer.held") ?? "{}")).toMatchObject({ ref: WAVES, cause: "person", scope: "always" });
+    // Another time on this device: it shows again, before anything is drawn on the stage.
+    closeViz({ all: true });
+    resetVizSession();
+    useVizPlayer.setState({ module: null });
+    const again = start("t3");
+    again.place(document.createElement("div"), "view");
+    await until(() => useVizPlayer.getState().module?.ref === WAVES);
+    expect(stage().pause).toHaveBeenCalled();
+    expect(stage().shows).toHaveLength(0);
+    expect(live.liveReport).toHaveBeenLastCalledWith(expect.objectContaining({ event: "started", preset_ref: null, cause: "person" }));
+  });
+
+  it("lets the usual order choose again when the choice ends with the song, and a rule's late answer doesn't take its place", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    server.pick.mockReturnValue(new Promise((done) => (answer = done)));
+    const session = start();
+    session.place(document.createElement("div"), "view");
+    await until(() => server.pick.mock.calls.length === 1);
+    // Chosen while the server still thinks about the song.
+    await session.chooseModule(waves);
+    answer(picked("builtin:halo"));
+    await settle();
+    await settle();
+    expect(stage().shows).toHaveLength(0);
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    // "For this song": the next one's rule chooses, on the stage again.
+    stage().resume.mockClear();
+    server.pick.mockResolvedValue(picked("builtin:vinyl"));
+    session.update({ track: track("t2") });
+    await until(() => stage().shows.at(-1)?.ref === "builtin:vinyl");
+    expect(useVizPlayer.getState().module).toBeNull();
+    expect(stage().resume).toHaveBeenCalled();
+  });
+
+  it("started from the gallery before any picture was drawn, holds for the song that plays, also in immersive", async () => {
+    server.pick.mockResolvedValue(picked("builtin:halo"));
+    const session = vizSession();
+    session.update({ settings, device: DEVICE_DEFAULTS, track: track("t1"), on: true });
+    openViz("view");
+    // Before any place asked for the picture: what the gallery's Start does.
+    expect(await session.chooseModule(waves)).toBe("done");
+    expect(JSON.parse(JSON.stringify(useVizPlayer.getState().module))).toMatchObject({ ref: WAVES });
+    session.place(document.createElement("div"), "view");
+    openViz("immersive");
+    session.place(document.createElement("div"), "immersive");
+    await settle();
+    await settle();
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    expect(useVizPlayer.getState().top).toBe("immersive");
+    expect(stage().shows).toHaveLength(0);
+    // The same song again (a seek, the player telling it twice) changes nothing; the next song ends the choice.
+    session.update({ track: track("t1") });
+    await settle();
+    expect(useVizPlayer.getState().module?.ref).toBe(WAVES);
+    session.update({ track: track("t2") });
+    await until(() => stage().shows.at(-1)?.ref === "builtin:halo");
+    expect(useVizPlayer.getState().module).toBeNull();
+  });
+
+  it("gives way when its module goes away, and isn't shown when it isn't there", async () => {
+    server.pick.mockResolvedValue(picked("builtin:halo"));
+    const session = start();
+    session.update({ modules: [WAVES] });
+    session.place(document.createElement("div"), "view");
+    await until(() => stage()?.shows.length === 1);
+    stage().pause.mockClear();
+    stage().resume.mockClear();
+    expect(await session.chooseModule({ ...waves, componentId: "other" })).toBe("not_found");
+    expect(useVizPlayer.getState().module).toBeNull();
+    expect(stage().pause).not.toHaveBeenCalled();
+    expect(await session.chooseModule(waves)).toBe("done");
+    // The module is switched off (or custom components are): the stage draws again, with a sentence.
+    session.update({ modules: [] });
+    expect(useVizPlayer.getState().module).toBeNull();
+    expect(stage().resume).toHaveBeenCalledTimes(1);
+    expect(useVizPlayer.getState().notice).toContain("module visualizer went away");
+    expect(localStorage.getItem("sonara.visualizer.held")).toBeNull();
+  });
+
+  it("doesn't start while the picture is off on this device", async () => {
+    const session = start();
+    session.update({ device: { ...DEVICE_DEFAULTS, profile: "off" } });
+    expect(await session.chooseModule(waves)).toBe("off");
+    expect(useVizPlayer.getState().module).toBeNull();
+  });
+});

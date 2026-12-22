@@ -3,15 +3,17 @@
 /**
  * Sonara Visualizer (Phase 44): the player's picture on every page of the app. Takes workflows' commands (`onVizCommand`)
  * and `V`, closes the view with the full-screen player, and while a picture is open feeds the session with what plays:
- * the song, the next ones, lyrics (only when the preset shows them), the song's music video, the person's and this
- * device's settings (also when another device changes them), the presets in the person's order, reduced motion and the
- * theme.
+ * the song, the next ones, lyrics (only when the preset shows them), the song's music video, the module visualizers it
+ * can show, the person's and this device's settings (also when another device changes them), the presets in the
+ * person's order, reduced motion and the theme.
  *
  * Light: the engine comes with the session the first time somebody opens a picture; the layers are loaded then too.
  */
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
+import { useComponents } from "@/components/modules/use-components";
+import { useModuleExtensions } from "@/components/modules/use-extensions";
 import { canHandOff } from "@/components/videos/video-stage";
 import { useVideoLink } from "@/components/videos/video-toggle";
 import { tracksApi } from "@/lib/api/endpoints";
@@ -22,7 +24,7 @@ import { useReducedMotion } from "@/lib/timemachine/motion";
 import { useVizCapture } from "@/lib/viz-app/capture/open";
 import { provideStarter } from "@/lib/viz-app/center/start";
 import { onVizCommand } from "@/lib/viz-app/commands";
-import { chooseVizPreset, closeViz, loadVizSession, playVizCollection, toggleViz, useVizPlayer } from "@/lib/viz-app/player";
+import { chooseVizModule, chooseVizPreset, closeViz, loadVizSession, moduleVizRef, playVizCollection, toggleViz, useVizPlayer } from "@/lib/viz-app/player";
 import { useVizCapabilities, useVizSettings, vizIsOn } from "@/lib/viz-app/use-visualizer";
 import { useLyricsPrefsStore } from "@/stores/lyrics-prefs-store";
 import { selectUpNext, usePlayerStore } from "@/stores/player-store";
@@ -75,7 +77,15 @@ function Bridge() {
   );
 
   // The center's Start and Play now open the player's view with what was chosen, while the Visualizer is there.
-  useEffect(() => provideStarter((ref) => chooseVizPreset(ref), (id) => playVizCollection(id)), []);
+  useEffect(
+    () =>
+      provideStarter(
+        (ref) => chooseVizPreset(ref),
+        (id) => playVizCollection(id),
+        (stage) => chooseVizModule(stage),
+      ),
+    [],
+  );
 
   // V opens and closes the picture where this device opens it (in the full-screen player: in place of the artwork).
   useEffect(() => {
@@ -197,6 +207,12 @@ function Feeder() {
     }
     return { trackId: videoTrackId, link: videoLink, handoff };
   }, [elsewhere, videoTrackId, videoLink]);
+  // The module visualizers this page can show (enabled modules, when custom components may run); null until it's known.
+  const extensions = useModuleExtensions();
+  const moduleEntries = useComponents("visualizer");
+  const known = extensions.data !== undefined;
+  const modulesKey = known ? moduleEntries.map((e) => moduleVizRef(e.module.id, e.component.id)).join("\n") : null;
+  const modules = useMemo(() => (modulesKey === null ? null : modulesKey ? modulesKey.split("\n") : []), [modulesKey]);
 
   const inputs = {
     userId: user?.id ?? null,
@@ -214,6 +230,7 @@ function Feeder() {
     presets,
     upcoming,
     video,
+    modules,
     reducedMotion,
     themeKey,
   };

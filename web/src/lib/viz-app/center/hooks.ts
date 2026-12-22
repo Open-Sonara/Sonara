@@ -17,7 +17,7 @@ import { vizKeys } from "../keys";
 import { readPresetRef } from "../nav";
 import type { PresetRef, VizPreset } from "../types";
 import { centerApi, centerKeys } from "./api";
-import { canStartCollections, canStartPresets, onStarterChange } from "./start";
+import { canStartCollections, canStartModules, canStartPresets, onStarterChange } from "./start";
 import type { GalleryPreset, PresetDetail } from "./types";
 
 /** Every preset this person can see (built-in, own, shared here, from modules), refreshed by live updates. */
@@ -28,6 +28,11 @@ export function useGallery(enabled = true) {
 /** Whether the player's view can start a preset now. */
 export function useCanStart(): boolean {
   return useSyncExternalStore(onStarterChange, canStartPresets, () => false);
+}
+
+/** Whether the player's view can show a module's visualizer now. */
+export function useCanStartModules(): boolean {
+  return useSyncExternalStore(onStarterChange, canStartModules, () => false);
 }
 
 /** Whether the player's view can play a collection now. */

@@ -12,8 +12,9 @@ import { useAuth } from "@/lib/auth/auth-provider";
 import { cn } from "@/lib/utils";
 import { chipText } from "@/lib/viz-app/chip";
 import { VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
-import { chooseVizTimeline, leaveVizForPage, loadVizSession, useVizPlayer, vizSessionLoaded } from "@/lib/viz-app/player";
+import { chooseVizTimeline, hearsText, leaveVizForPage, loadVizSession, useVizPlayer, vizSessionLoaded } from "@/lib/viz-app/player";
 import { canMakeTimelines, newTimelineHref } from "@/lib/viz-app/timelines/links";
+import { useVizModule } from "./viz-module";
 
 export interface VizStats {
   fps: number;
@@ -86,12 +87,28 @@ export function VizInfo({ dark = false, keys = true, active = true }: { dark?: b
   const why = useVizPlayer((s) => s.why);
   const basis = useVizPlayer((s) => s.basis);
   const stage = useVizPlayer((s) => s.stage);
-  const stats = useVizStats(active);
+  const moduleViz = useVizModule();
+  // While a module draws, the stage rests: its numbers and what it follows aren't the picture's.
+  const stats = useVizStats(active && !moduleViz);
   const chip = chipText(basis, stage);
   const muted = dark ? "text-white/80" : "text-muted-foreground";
   const heading = cn("text-xs font-semibold uppercase tracking-[0.08em]", muted);
   return (
     <div className="grid gap-4 text-sm" data-testid="viz-info">
+      {moduleViz ? (
+        <section className="grid gap-1" aria-label="Module visualizer" data-testid="viz-info-module">
+          <h3 className={heading}>Module visualizer</h3>
+          <p className="font-medium">{moduleViz.title}</p>
+          <p className={muted}>By the module {moduleViz.moduleName}</p>
+          <p className={muted}>{hearsText(moduleViz.hears)}</p>
+          {why && (
+            <p className={muted}>
+              <span className="font-medium">Why this picture? </span>
+              {why} It stays until you choose a preset or a timeline.
+            </p>
+          )}
+        </section>
+      ) : (
       <section className="grid gap-1" aria-label="Preset">
         <h3 className={heading}>Preset</h3>
         <p className="font-medium">{stage?.state === "stopped" ? "A lighter picture" : (shown?.name ?? "Starting…")}</p>
@@ -103,13 +120,16 @@ export function VizInfo({ dark = false, keys = true, active = true }: { dark?: b
           </p>
         )}
       </section>
+      )}
       <VizTimelines dark={dark} />
-      <section className="grid gap-1" aria-label="What it rests on">
-        <h3 className={heading}>What it follows</h3>
-        <p className="font-medium">{chip.label}</p>
-        <p className={muted}>{chip.detail}</p>
-      </section>
-      {stats && (
+      {!moduleViz && (
+        <section className="grid gap-1" aria-label="What it rests on">
+          <h3 className={heading}>What it follows</h3>
+          <p className="font-medium">{chip.label}</p>
+          <p className={muted}>{chip.detail}</p>
+        </section>
+      )}
+      {stats && !moduleViz && (
         <section className="grid gap-1" aria-label="Drawing">
           <h3 className={heading}>Drawing</h3>
           <p className={muted}>

@@ -3,13 +3,15 @@
 /**
  * Sonara Visualizer (Phase 44): a place for the player's one picture. While it's on the page the picture is drawn in it;
  * when it goes, the picture goes back to the place before (or stops drawing). Loads the session, and with it the engine,
- * when it mounts: mount it only once somebody asked to see the picture.
+ * when it mounts: mount it only once somebody asked to see the picture. A module's visualizer the person chose shows in
+ * the place the picture is drawn in now, over the resting stage.
  */
 import { useEffect, useRef, useState } from "react";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { loadVizSession, useVizPlayer, vizSessionLoaded } from "@/lib/viz-app/player";
+import { useVizModule, VizModuleFrame } from "./viz-module";
 
 export interface SurfaceInsets {
   top: number;
@@ -20,12 +22,13 @@ export interface SurfaceInsets {
 
 const NONE: SurfaceInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
-/** What a screen reader hears: the preset and the song it moves to. */
+/** What a screen reader hears: the preset (or the module's visualizer) and the song it moves to. */
 export function useVizLabel(): string {
   const name = useVizPlayer((s) => s.shown?.name ?? null);
   const stage = useVizPlayer((s) => s.stage?.state ?? null);
+  const moduleViz = useVizModule();
   const { track } = useDisplayedTrack();
-  const picture = stage === "stopped" ? "A lighter picture" : name ? `Visualizer preset ${name}` : "Visualizer";
+  const picture = moduleViz ? `${moduleViz.title}, a visualizer of ${moduleViz.moduleName}` : stage === "stopped" ? "A lighter picture" : name ? `Visualizer preset ${name}` : "Visualizer";
   return track ? `${picture}, moving to ${track.title} by ${artistNames(track)}` : picture;
 }
 
@@ -45,6 +48,8 @@ export function VizSurface({
   const ref = useRef<HTMLDivElement>(null);
   const label = useVizLabel();
   const failed = useVizPlayer((s) => s.failed);
+  const moduleViz = useVizModule();
+  const onTop = useVizPlayer((s) => s.top === place);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const shares = toShares(insets, shift, size);
   const latest = useRef(shares);
@@ -90,6 +95,7 @@ export function VizSurface({
     <div className={cn("relative overflow-hidden bg-black", className)} data-testid={`viz-surface-${place}`}>
       {/* The engine puts its canvas (or the lighter picture's elements) in here; React keeps nothing else in it. */}
       <div ref={ref} role="img" aria-label={label} className="absolute inset-0 [&>*]:absolute [&>*]:inset-0 [&>*]:size-full" />
+      {moduleViz && onTop && place !== "test" && <VizModuleFrame module={moduleViz} />}
       {failed && <p className="absolute inset-x-4 bottom-4 rounded-md bg-black/70 px-3 py-2 text-sm text-white">{failed}</p>}
     </div>
   );

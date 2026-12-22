@@ -10,30 +10,36 @@
  */
 import { vizBuilt } from "../nav";
 import type { UUID } from "@/lib/api/types";
+import type { VizModuleStage } from "../modules";
 import type { PresetRef } from "../types";
 
 /** Opens the player's view with this preset, chosen by the person (`deliberate`). Resolves once it's decided. */
 export type PresetStarter = (ref: PresetRef) => void | Promise<void>;
 /** Opens the player's view playing this collection ("Play now"): its first preset, then its order. */
 export type CollectionStarter = (id: UUID) => void | Promise<void>;
+/** Opens the player's view with a module's visualizer ("Module visualizers"), chosen by the person. */
+export type ModuleStarter = (stage: VizModuleStage) => void | Promise<void>;
 
 let starter: PresetStarter | null = null;
 let collectionStarter: CollectionStarter | null = null;
+let moduleStarter: ModuleStarter | null = null;
 const listeners = new Set<() => void>();
 
 function changed() {
   for (const listener of listeners) listener();
 }
 
-/** U1's host while it's there (a collection too, when it can play one); returns how to take it back. */
-export function provideStarter(start: PresetStarter, collection?: CollectionStarter): () => void {
+/** U1's host while it's there (a collection and a module's visualizer too, when it can show them); returns how to take it back. */
+export function provideStarter(start: PresetStarter, collection?: CollectionStarter, module?: ModuleStarter): () => void {
   starter = start;
   collectionStarter = collection ?? null;
+  moduleStarter = module ?? null;
   changed();
   return () => {
     if (starter === start) {
       starter = null;
       collectionStarter = null;
+      moduleStarter = null;
     }
     changed();
   };
@@ -65,5 +71,17 @@ export function canStartCollections(): boolean {
 export async function startCollection(id: UUID): Promise<boolean> {
   if (!canStartCollections() || !collectionStarter) return false;
   await collectionStarter(id);
+  return true;
+}
+
+/** Whether a module's visualizer can be shown in the player from here. */
+export function canStartModules(): boolean {
+  return vizBuilt("player") && moduleStarter !== null;
+}
+
+/** Shows a module's visualizer in the player's view. False when there is nothing to show it in. */
+export async function startModule(stage: VizModuleStage): Promise<boolean> {
+  if (!canStartModules() || !moduleStarter) return false;
+  await moduleStarter(stage);
   return true;
 }

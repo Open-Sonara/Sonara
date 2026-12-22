@@ -24,6 +24,7 @@ import { useVizKeys } from "./viz-controls";
 import { VizInfo } from "./viz-info";
 import { VizPresetList } from "./viz-presets";
 import { VizSurface } from "./viz-surface";
+import { useVizModule } from "./viz-module";
 
 const HINT_KEY = "sonara.visualizer.hinted";
 
@@ -125,14 +126,16 @@ export function VizView({ className }: { className?: string }) {
     const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="viz-open-${back}"]`)?.focus());
     return () => cancelAnimationFrame(frame);
   }, []);
-  const name = stage?.state === "stopped" ? "Lighter picture" : (shown?.name ?? "Starting…");
+  const moduleViz = useVizModule();
+  const name = moduleViz ? moduleViz.title : stage?.state === "stopped" ? "Lighter picture" : (shown?.name ?? "Starting…");
   return (
     <div className="mx-auto grid w-full max-w-[min(26rem,62vh)] gap-2" data-testid="viz-view">
       <div className={cn("relative", className)}>
         <VizSurface place="view" className="size-full rounded-2xl" insets={{ top: 40, right: 0, bottom: 0, left: 0 }} />
         <div className="absolute inset-x-2 top-2 flex min-w-0 items-start gap-2">
           <VizChip dark />
-          {vizBuilt("capture") && (
+          {/* A module's frame draws in its own sandbox: nothing of it can be saved from here. */}
+          {vizBuilt("capture") && !moduleViz && (
             <button
               type="button"
               aria-label="Save a picture or clip"
@@ -149,7 +152,7 @@ export function VizView({ className }: { className?: string }) {
       <div className="flex min-w-0 items-center gap-1">
         <Popover open={presetsOpen} onOpenChange={setPresetsOpen}>
           <PopoverTrigger asChild>
-            <Button variant="ghost" className="min-w-0 justify-start gap-1.5 px-2" aria-label={`Preset: ${name}. Choose another`} data-testid="viz-preset-menu">
+            <Button variant="ghost" className="min-w-0 justify-start gap-1.5 px-2" aria-label={moduleViz ? `Module visualizer: ${name}. Choose a preset` : `Preset: ${name}. Choose another`} data-testid="viz-preset-menu">
               <span className="truncate font-medium">{name}</span>
               <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             </Button>

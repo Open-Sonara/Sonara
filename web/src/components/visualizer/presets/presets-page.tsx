@@ -28,6 +28,7 @@ import { type DialogPart, type Gallery, GalleryProvider, usePinnedPresets } from
 import { activeFilters, GalleryToolbar } from "./gallery-toolbar";
 import { AllPresets, CardsSkeleton, ResultsGrid, Shelves } from "./gallery-views";
 import { ImportDialog } from "./import-dialog";
+import { ModuleShelf } from "./module-shelf";
 import { PresetCard } from "./preset-card";
 import { PresetDialog } from "./preset-dialog";
 import { useHoldPreviews } from "./use-preview";
@@ -176,6 +177,7 @@ export function PresetsPage() {
       <>
         {rows.length > 0 && <Shelves rows={rows} onShowAll={narrowTo} />}
         {communityItems.length > 0 && <CommunityShelf items={communityItems} onOpen={setEntry} onShowAll={() => go("?view=community")} />}
+        <ModuleShelf />
         <AllPresets presets={presets} kinds={kindCounts} onKind={(category) => narrowTo({ category })} />
       </>
     );

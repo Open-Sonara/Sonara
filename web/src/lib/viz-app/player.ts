@@ -94,6 +94,48 @@ export interface VizTimelineInfo {
   offered: VizTimelineRef[];
 }
 
+/**
+ * A module's visualizer on show instead of a preset: it draws by itself in its sandboxed frame (`ComponentFrame`) while
+ * the stage rests. Chosen by the person and held like a preset they chose; its ref stays on this page (the server's refs
+ * are presets', so what goes out says `preset_ref: null` for it).
+ */
+export interface VizModuleShown {
+  /** `module:<module id>:<component id>`. */
+  ref: string;
+  moduleId: string;
+  componentId: string;
+  /** As the gallery named it; null after a reload, when the page's list of components names it. */
+  title: string | null;
+  moduleName: string | null;
+}
+
+const MODULE_REF = "module:";
+
+/** The page's own ref of a module visualizer. */
+export function moduleVizRef(moduleId: string, componentId: string): string {
+  return `${MODULE_REF}${moduleId}:${componentId}`;
+}
+
+/** A module visualizer's ids from its ref, or null for anything else (presets' refs). */
+export function parseModuleVizRef(ref: string | null | undefined): { moduleId: string; componentId: string } | null {
+  if (!ref?.startsWith(MODULE_REF)) return null;
+  const rest = ref.slice(MODULE_REF.length);
+  const at = rest.indexOf(":");
+  const moduleId = at > 0 ? rest.slice(0, at) : "";
+  const componentId = at > 0 ? rest.slice(at + 1) : "";
+  return moduleId && componentId && !componentId.includes(":") ? { moduleId, componentId } : null;
+}
+
+/** What a module visualizer hears of the music, in words (the gallery's cards, "About this picture"). */
+export function hearsText(hears: "analysis" | "spectrum" | null): string {
+  if (hears === "analysis") return "Hears the music: its loudness, spectrum and beats.";
+  if (hears === "spectrum") return "Hears the music’s spectrum: 64 bands.";
+  return "Doesn’t hear the music: it draws on its own.";
+}
+
+/** Where a picture can be drawn: the player's places, a page's preview, the settings' test. */
+export type VizSurfacePlace = VizPlace | "preview" | "test";
+
 export interface VizPlayerState {
   /** Where the picture is open, or null. */
   mode: VizPlace | null;
@@ -127,6 +169,10 @@ export interface VizPlayerState {
   back: "immersive" | "ambient" | null;
   /** Timelines of the song that plays, or null before anything is known. */
   timeline: VizTimelineInfo | null;
+  /** A module visualizer shows instead of the preset (which rests), or null. */
+  module: VizModuleShown | null;
+  /** The place the picture is drawn in now (the last one that opened): a module's frame shows only there. */
+  top: VizSurfacePlace | null;
 }
 
 const INITIAL: VizPlayerState = {
@@ -148,6 +194,8 @@ const INITIAL: VizPlayerState = {
   quick: [],
   back: null,
   timeline: null,
+  module: null,
+  top: null,
 };
 
 export const useVizPlayer = create<VizPlayerState>()(() => ({ ...INITIAL }));
@@ -238,6 +286,20 @@ export async function chooseVizPreset(ref: PresetRef, cause: VizCause = "person"
     await vizSession().choose(ref, { cause, deliberate: cause === "person" });
   } catch {
     // The picture says what went wrong; the player never hears of it.
+  }
+}
+
+/**
+ * Shows a module's visualizer in the player's picture (opening the view first when it is closed), chosen by the person:
+ * it holds like a preset they chose, until they choose something else.
+ */
+export async function chooseVizModule(stage: { module_id: string; component_id: string; title: string; module_name: string }): Promise<void> {
+  if (useVizPlayer.getState().mode === null) openViz("view");
+  try {
+    const { vizSession } = await loadVizSession();
+    await vizSession().chooseModule({ moduleId: stage.module_id, componentId: stage.component_id, title: stage.title, moduleName: stage.module_name });
+  } catch {
+    // As above: the picture says it.
   }
 }
 

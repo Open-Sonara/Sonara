@@ -3,7 +3,21 @@ import { useUiStore } from "@/stores/ui-store";
 import { chipText } from "./chip";
 import { fallbackRefs, holds, refusal, Rotation, SONARA_DEFAULT } from "./choice";
 import { cachedDevice, DEVICE_DEFAULTS, keepDevice, proposeProfile, wakeLockSupport } from "./device";
-import { closeViz, heardVizEvent, leaveVizForPage, onVizEvent, openViz, resetVizStatus, toggleViz, useVizPlayer, type VizBasis, type VizEvent } from "./player";
+import {
+  closeViz,
+  hearsText,
+  heardVizEvent,
+  leaveVizForPage,
+  moduleVizRef,
+  onVizEvent,
+  openViz,
+  parseModuleVizRef,
+  resetVizStatus,
+  toggleViz,
+  useVizPlayer,
+  type VizBasis,
+  type VizEvent,
+} from "./player";
 import type { ResolvedCollection, ResolvedItem } from "./player-api";
 
 const basis = (over: Partial<VizBasis> = {}): VizBasis => ({
@@ -218,5 +232,19 @@ describe("opening and closing", () => {
     stopBroken();
     heardVizEvent(null);
     expect(heard).toEqual([{ type: "visualizer.settings.updated", payload: { what: "timelines" } }, null]);
+  });
+});
+
+describe("a module's visualizer", () => {
+  it("has a ref of its own that stays on the page, and reads back only what it made", () => {
+    expect(moduleVizRef("io.example.waves", "field")).toBe("module:io.example.waves:field");
+    expect(parseModuleVizRef("module:io.example.waves:field")).toEqual({ moduleId: "io.example.waves", componentId: "field" });
+    for (const not of [null, undefined, "", "builtin:halo", "io.example.waves:field", "module:", "module::field", "module:waves:", "module:waves:a:b"]) expect(parseModuleVizRef(not)).toBeNull();
+  });
+
+  it("says what it hears", () => {
+    expect(hearsText("analysis")).toContain("beats");
+    expect(hearsText("spectrum")).toContain("64 bands");
+    expect(hearsText(null)).toContain("Doesn’t hear the music");
   });
 });

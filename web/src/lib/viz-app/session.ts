@@ -47,7 +47,7 @@ import { stageFonts, stageLyrics } from "./media";
 import { vizBuilt } from "./nav";
 import { type CoverColors, coverColors, paletteInputs, personPalette, themeColors } from "./palette";
 import { isAnalysis, isPending, PALETTE_CONTEXTS, type PaletteContext, type PickAnswer, playerApi, type ResolvedCollection, type VizCapabilitiesAnswer } from "./player-api";
-import { leaveVizForPage, onVizEvent, openViz, resetVizStatus, useVizPlayer, type VizBasis, type VizCause, type VizPlace, type VizQuickControl, type VizTimelineInfo } from "./player";
+import { leaveVizForPage, moduleVizRef, onVizEvent, openViz, parseModuleVizRef, resetVizStatus, useVizPlayer, type VizBasis, type VizCause, type VizPlace, type VizQuickControl, type VizModuleShown, type VizTimelineInfo } from "./player";
 import { choosePreset, presetKeyTime, type TimelinePick, TimelinePlayback, timelinePresetAt, whyTimeline } from "./timelines/play";
 import { paletteFromKey } from "./timelines/preview-stage";
 import type { PresetRef, VizDeviceSettings, VizPreset, VizPresetDetail, VizQuality, VizSettings } from "./types";
@@ -81,6 +81,11 @@ export interface SessionInputs {
    * plays on (`canHandOff`): what a rule's "video" mode opens.
    */
   video: { trackId: string; link: VideoLink; handoff: boolean } | null;
+  /**
+   * The module visualizers this page can show (`module:<module id>:<component id>`, from `useComponents("visualizer")`:
+   * enabled modules, when the person lets custom components run), or null while that isn't known.
+   */
+  modules: readonly string[] | null;
   /** The system or Sonara's theme asks for less movement. */
   reducedMotion: boolean;
   /** Changes when the look changes: fonts and theme colors are read again. */
@@ -103,6 +108,7 @@ const EMPTY: SessionInputs = {
   presets: [],
   upcoming: [],
   video: null,
+  modules: null,
   reducedMotion: false,
   themeKey: "",
 };
@@ -274,6 +280,9 @@ export class PlayerSession {
   private ruleMoved: { from: VizPlace } | null = null;
   private gaveWay: { place: VizPlace; trackId: string } | null = null;
 
+  /** A module's visualizer shows instead of the preset, which rests on the stage meanwhile (`chooseModule`). */
+  private module: VizModuleShown | null = null;
+
   /** The song's genres and the colors of what plays (playlist, album, collection, Blend), asked for when a palette wants them. */
   private genres: { trackId: string; names: string[] | null } | null = null;
   private contextColors: { key: string; colors: CoverColors | null } | null = null;
@@ -324,6 +333,7 @@ export class PlayerSession {
         if (inputs.video !== before.video) this.applyMode();
       }
       if (inputs.context?.type !== before.context?.type || inputs.context?.id !== before.context?.id) this.applyPalette();
+      if (inputs.modules !== before.modules) this.checkModule();
       if (inputs.lyrics !== before.lyrics || inputs.lyricsPrefs !== before.lyricsPrefs) this.applyLyrics();
       if (inputs.settings && before.settings && wishesChanged(inputs.settings, before.settings)) void this.redress();
       if (inputs.on !== before.on && !inputs.on) this.publishStage();
@@ -369,6 +379,30 @@ export class PlayerSession {
         this.keepHeld();
       }
       return result;
+    } catch {
+      return "failed";
+    }
+  }
+
+  /**
+   * Shows a module's visualizer instead of a preset (the person's choice, held like one): its frame draws by itself while
+   * the stage rests. Choosing a preset again brings the stage back.
+   */
+  async chooseModule(choice: { moduleId: string; componentId: string; title: string | null; moduleName: string | null }): Promise<ChooseResult> {
+    try {
+      if (!this.inputs.on || this.inputs.device.profile === "off") return "off";
+      const ref = moduleVizRef(choice.moduleId, choice.componentId);
+      if (this.inputs.modules && !this.inputs.modules.includes(ref)) {
+        useVizPlayer.setState({ notice: "That module visualizer isn’t here any more: its module is off, or custom components are switched off in your settings." });
+        return "not_found";
+      }
+      // The stage first: with it the session knows the song the choice is held for.
+      await this.ensure();
+      this.held = { ref, cause: "person", trackId: this.trackId ?? this.inputs.track?.id ?? null, scope: this.inputs.settings?.keep_choice ?? "song" };
+      this.rotation = null;
+      this.keepHeld();
+      await this.showModule({ ref, ...choice });
+      return "done";
     } catch {
       return "failed";
     }
@@ -472,7 +506,8 @@ export class PlayerSession {
   /** What "Save a picture or clip" saves from (`lib/viz-app/capture/record.ts`): the picture on screen now, or null. */
   captureSource(): CaptureSource | null {
     const { stage, hub } = this;
-    if (!stage || !hub) return null;
+    // A module's frame draws in its own sandbox: nothing of it can be saved from here.
+    if (!stage || !hub || this.module) return null;
     const status = stage.status;
     const doc = stage.document;
     const backend = this.inputs.device.backend;
@@ -570,6 +605,8 @@ export class PlayerSession {
     try {
       if (!stage) throw new Error("There is nothing to draw with in this browser.");
       if (!this.shown) await this.decide(true);
+      // Under a module's visualizer the stage rests: the test wakes it (and `applyDevice` lets it rest again after).
+      if (this.module) quiet(() => stage.resume(), undefined);
       stage.setAdaptive(false);
       stage.setQuality("high");
       this.qualityKey = "";
@@ -601,7 +638,7 @@ export class PlayerSession {
 
   /** The accessible name of the picture. */
   label(): string {
-    const name = this.shown?.name ?? "Visualizer";
+    const name = this.module ? (this.module.title ?? "A module visualizer") : (this.shown?.name ?? "Visualizer");
     const track = this.inputs.track;
     return track ? `${name}: a moving picture to ${track.title} by ${track.artists.map((a) => a.name).join(", ")}` : `${name}: a moving picture`;
   }
@@ -637,7 +674,7 @@ export class PlayerSession {
     }
     if (this.stage) this.applyDevice();
     void this.ensure().then(() => {
-      if (!this.shown) void this.decide(true);
+      if (!this.shown && !this.module) void this.decide(true);
     });
   }
 
@@ -698,6 +735,7 @@ export class PlayerSession {
 
   private attachTop(): void {
     const top = this.surfaces.at(-1) ?? null;
+    if (useVizPlayer.getState().top !== (top?.place ?? null)) useVizPlayer.setState({ top: top?.place ?? null });
     quiet(() => {
       this.stage?.attach(top?.element ?? null);
       this.give({ insets: top?.insets ?? NO_INSETS });
@@ -735,6 +773,8 @@ export class PlayerSession {
     this.counted = { trackId: null, at: null, beats: 0, quietBegan: false };
     // `modeFor` stays: a song whose video took the picture's place doesn't send it away again when it comes back.
     this.ruleMoved = null;
+    // A held module's visualizer shows again when the picture opens again (`decide`).
+    this.module = null;
     this.steering = { palette: null, look: null, quality: null };
     quiet(() => sharePageHub(null), undefined);
     if (this.held?.cause === "flow") this.held = null;
@@ -760,7 +800,7 @@ export class PlayerSession {
       // A quiet part counts in the second it began.
       this.counted.quietBegan = false;
       const now = performance.now();
-      if (this.shown && this.hub?.playing && this.mode !== null) this.usageSeconds += (now - (this.usageAt || now)) / 1000;
+      if (this.shown && !this.module && this.hub?.playing && this.mode !== null) this.usageSeconds += (now - (this.usageAt || now)) / 1000;
       this.usageAt = now;
       if (this.usageSeconds >= 60) this.flushUsage();
     }, undefined);
@@ -768,7 +808,7 @@ export class PlayerSession {
 
   /** How the picture runs, for whoever follows this device (`performance` on `/ws/visualizer`; the link sends changes only). */
   private publishPerformance(): void {
-    const s = this.mode !== null ? this.stats() : null;
+    const s = this.mode !== null && !this.module ? this.stats() : null;
     if (!s?.backend) return;
     const profile = this.qualityKey ? this.qualityKey.split("|")[0] : null;
     livePerformance({ fps: Math.round(s.fps), frame_ms: Math.round(s.frameMs * 10) / 10, backend: s.backend, profile, scale: Math.round(s.scale * 100) / 100, reduced: s.reduced });
@@ -779,12 +819,17 @@ export class PlayerSession {
   /** What shows when nobody chose: a choice that still holds, the server's pick, or this device's order. */
   private async decide(first: boolean): Promise<void> {
     if (!this.stage || (this.mode === null && this.surfaces.length === 0)) return;
-    if (holds(this.held, this.trackId)) {
-      if (first || this.shown?.ref !== this.held!.ref) await this.show(this.held!.ref, { cause: this.held!.cause, deliberate: this.held!.cause === "person" });
+    if (holds(this.held, this.trackId) && !this.moduleGone(this.held!.ref)) {
+      const ids = parseModuleVizRef(this.held!.ref);
+      if (ids) {
+        if (first || this.module?.ref !== this.held!.ref) await this.showModule({ ref: this.held!.ref, ...ids, title: this.module?.title ?? null, moduleName: this.module?.moduleName ?? null });
+      } else if (first || this.shown?.ref !== this.held!.ref) await this.show(this.held!.ref, { cause: this.held!.cause, deliberate: this.held!.cause === "person" });
       return;
     }
     this.held = null;
     this.keepHeld();
+    // A module's visualizer held for the song before: the usual order chooses now, on the stage again.
+    if (this.module) this.leaveModule();
     const trackId = this.trackId;
     // The song's timeline comes before rules, collections and the default: the queue's are known ahead, a first one
     // is waited for a moment (together with the server's pick).
@@ -920,6 +965,8 @@ export class PlayerSession {
 
   /** Loads a preset, checks it may start like this, dresses it with the person's wishes and puts it on the stage. */
   private async show(ref: PresetRef, options: ChooseOptions & { cause: VizCause }): Promise<ChooseResult> {
+    // A module's visualizer the person chose stays until they (or their workflow, or a timeline they picked) choose otherwise.
+    if (this.module && !this.overModule(options.cause)) return "refused";
     const stage = await this.ensure();
     if (!stage) return "failed";
     const mine = (this.showing += 1);
@@ -938,7 +985,10 @@ export class PlayerSession {
       useVizPlayer.setState({ notice: refusalText(loaded.name, why) });
       return "refused";
     }
-    const previous = this.shown;
+    const fromModule = this.module !== null;
+    const previous = fromModule ? null : this.shown;
+    // The stage comes back from its rest, with the preset that was there until the new one takes over.
+    if (fromModule) this.leaveModule();
     const strikes = this.watchdog.strikes(ref);
     const result = await stage.show(this.dressed(loaded), { ref, deliberate: options.deliberate ?? options.cause === "person", transition: options.transition, at: options.at });
     if (result.superseded || mine !== this.showing) return "done";
@@ -966,7 +1016,7 @@ export class PlayerSession {
     if (!this.started && this.mode !== null) {
       this.started = true;
       this.report({ event: "started", preset_ref: ref, mode: this.mode, backend, cause: options.cause });
-    } else if (previous && previous.ref !== ref) this.report({ event: "preset", preset_ref: ref, previous_preset_ref: previous.ref, cause: options.cause, backend });
+    } else if (fromModule || (previous && previous.ref !== ref)) this.report({ event: "preset", preset_ref: ref, previous_preset_ref: previous?.ref ?? null, cause: options.cause, backend });
     if (result.problems.length) useVizPlayer.setState({ notice: result.problems[0].message });
     this.publishControls();
     return "done";
@@ -1062,6 +1112,8 @@ export class PlayerSession {
 
   private trackChanged(trackId: string | null): void {
     const first = this.trackId === null && !this.shown;
+    // A choice made before the song was known holds for the song that comes.
+    if (this.held && this.held.trackId === null && this.trackId === null && trackId) this.held = { ...this.held, trackId };
     this.trackId = trackId;
     this.liveSince = performance.now();
     this.applyTrack();
@@ -1299,6 +1351,63 @@ export class PlayerSession {
     if (gave && useVizPlayer.getState().mode === null) quiet(() => openViz(gave.place), undefined);
   }
 
+  // Module visualizers ---------------------------------------------------------------------------------------------
+
+  /** The module's frame takes the picture's place; the stage rests under it (the preset stays there, paused). */
+  private async showModule(module: VizModuleShown): Promise<void> {
+    const stage = await this.ensure();
+    // A preset still loading doesn't come over it.
+    this.showing += 1;
+    const before = this.module?.ref ?? null;
+    if (before !== module.ref) this.flushUsage();
+    this.module = module;
+    this.shownCause = "person";
+    quiet(() => stage?.pause(), undefined);
+    useVizPlayer.setState({ module, why: "You chose it.", notice: null, consent: null, wantsLyrics: false });
+    this.publishControls();
+    if (before === module.ref && this.started) return;
+    // Other devices and reports hear of no preset: the server's refs are presets'.
+    quiet(() => livePreset(null), undefined);
+    const backend = stage?.status.backend ?? undefined;
+    if (!this.started && this.mode !== null) {
+      this.started = true;
+      this.report({ event: "started", preset_ref: null, mode: this.mode, backend, cause: "person" });
+    } else if (before !== module.ref) this.report({ event: "preset", preset_ref: null, previous_preset_ref: before ? null : (this.shown?.ref ?? null), cause: "person", backend });
+  }
+
+  /** Back to the stage: it draws again (the next preset takes over from there). */
+  private leaveModule(): void {
+    this.module = null;
+    useVizPlayer.setState({ module: null });
+    if (this.inputs.device.profile !== "off") quiet(() => this.stage?.resume(), undefined);
+    this.publishControls();
+  }
+
+  /** What may take a module's place: the person, their workflow, or a timeline they picked for this song. */
+  private overModule(cause: VizCause): boolean {
+    return cause === "person" || cause === "flow" || (cause === "timeline" && this.yielded === this.trackId);
+  }
+
+  /** Whether a module visualizer's ref names one this page can't show (its module is off, or custom components are). */
+  private moduleGone(ref: string): boolean {
+    const modules = this.inputs.modules;
+    return parseModuleVizRef(ref) !== null && modules !== null && !modules.includes(ref);
+  }
+
+  /** The module of the visualizer on show went away: the usual order chooses, on the stage. */
+  private checkModule(): void {
+    const ref = this.module?.ref ?? (this.held && parseModuleVizRef(this.held.ref) ? this.held.ref : null);
+    if (!ref || !this.moduleGone(ref)) return;
+    if (this.held?.ref === ref) {
+      this.held = null;
+      this.keepHeld();
+    }
+    if (!this.module) return;
+    this.leaveModule();
+    useVizPlayer.setState({ notice: "The module visualizer went away: its module is off, or custom components are switched off in your settings." });
+    void this.decide(false);
+  }
+
   // Rhythm ----------------------------------------------------------------------------------------------------------
 
   /** Collections that switch on beats or quiet parts, and timelines, need the song's beats: the stored analysis has them. */
@@ -1477,7 +1586,7 @@ export class PlayerSession {
       }
       void stage.setBackend(device.backend === "automatic" ? "auto" : device.backend);
       this.hub?.setOffset(device.sync_offset_ms);
-      if (device.profile === "off") this.stage?.pause();
+      if (device.profile === "off" || this.module) this.stage?.pause();
       else this.stage?.resume();
     }, undefined);
   }
@@ -1602,7 +1711,7 @@ export class PlayerSession {
     const { stage, shown } = this;
     const quick = quiet((): VizQuickControl[] => {
       const doc = stage?.document;
-      if (!stage || !shown || !doc) return [];
+      if (!stage || !shown || !doc || this.module) return [];
       const live = new Set(stage.controls);
       const out: VizQuickControl[] = [];
       for (const control of doc.controls) {
