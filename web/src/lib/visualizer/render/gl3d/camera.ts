@@ -171,7 +171,9 @@ export class CameraRig implements Space {
       target[2] = eye[2] + dx * sn + dz * c;
     } else {
       const around = turn + this.orbit;
-      const reach = mode === "dolly" ? distance * (1 - 0.32 * (0.5 - 0.5 * Math.cos(this.dolly * Math.PI))) : distance;
+      // A camera that looks at the middle steps back on a tall picture, so what stands there fits across as on a wide one.
+      const tall = input.size.aspect < 1 ? Math.min(1.6, 1 / Math.sqrt(Math.max(0.2, input.size.aspect))) : 1;
+      const reach = tall * (mode === "dolly" ? distance * (1 - 0.32 * (0.5 - 0.5 * Math.cos(this.dolly * Math.PI))) : distance);
       set3(eye, Math.sin(around) * reach, height, Math.cos(around) * reach);
       set3(target, 0, 0, 0);
     }

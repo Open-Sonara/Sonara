@@ -190,6 +190,26 @@ describe("camera", () => {
     }
   });
 
+  it("steps back on a tall picture when it looks at the middle, so what stands there fits across", () => {
+    const across = (aspect: number, x: number) => {
+      const rig = new CameraRig();
+      run(rig, camera({ mode: "orbit", speed: 0, sway: 0, fov: 50, distance: 1.05 }), 1, 1, aspect);
+      const m = rig.viewProjection;
+      return (m[0] * x + m[12]) / (m[3] * x + m[15]);
+    };
+    // A point 62 % of the way to the side of a wide picture (Orrery's ring) stays inside a tall one.
+    const x = 0.62 / across(16 / 9, 1);
+    close(across(16 / 9, x), 0.62, 3);
+    expect(Math.abs(across(9 / 16, x))).toBeLessThan(0.9);
+    // Flying is not framed on the middle: it keeps its place.
+    const fly = (aspect: number) => {
+      const rig = new CameraRig();
+      run(rig, camera({ mode: "fly", speed: 0 }), 1, 1, aspect);
+      return rig.eye[2];
+    };
+    close(fly(9 / 16), fly(16 / 9), 6);
+  });
+
   it("turns a plane as the lyrics' own plane does", () => {
     const rig = new CameraRig();
     run(rig, camera({ mode: "still", sway: 0 }), 1);
