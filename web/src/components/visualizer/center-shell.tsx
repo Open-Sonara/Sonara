@@ -50,10 +50,10 @@ function CenterNav({ pages }: { pages: VizPage[] }) {
   ));
   return (
     <nav aria-label="Visualizer" className="min-w-0">
-      <ul ref={chips} className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:hidden">
+      <ul ref={chips} className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 @3xl:hidden">
         {links}
       </ul>
-      <ul className="hidden gap-0.5 md:grid">{links}</ul>
+      <ul className="hidden gap-0.5 @3xl:grid">{links}</ul>
     </nav>
   );
 }
@@ -95,9 +95,9 @@ export function VisualizerCenterShell({ children }: { children: ReactNode }) {
   const pages = visibleVizPages(user, capabilities.data).filter((p) => on || p.href === VIZ_SETTINGS);
   const listed = pages.length > 1;
   return (
-    <div className="grid min-w-0 gap-4 pt-4 md:pt-6" data-testid="viz-shell">
+    <div className="@container grid min-w-0 gap-4 pt-4 md:pt-6" data-testid="viz-shell">
       <PageHeader title="Visualizer" description="Moving pictures that follow the music you play." className="pb-0" />
-      <div className={cn("grid min-w-0 grid-cols-1 gap-6", listed && "md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10")}>
+      <div className={cn("grid min-w-0 grid-cols-1 gap-6", listed && "@3xl:grid-cols-[11rem_minmax(0,1fr)] @3xl:gap-10")}>
         {listed && <CenterNav pages={pages} />}
         <div className="grid min-w-0 content-start gap-6">
           <Content>{children}</Content>
