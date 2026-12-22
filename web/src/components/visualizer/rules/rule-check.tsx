@@ -16,6 +16,14 @@ import { readStoredDeviceId } from "@/lib/connect/device-info";
 import { useRuleCheck } from "@/lib/viz-app/center/use-rules";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 
+/** Why a rule that fits is passed over (the server's codes), as a sentence. */
+const SKIPPED: Record<string, string> = {
+  missing: "What it shows isn’t there any more, or no longer shared with you.",
+  category: "What it shows is of a kind you switched off.",
+  strong: "What it shows flashes strongly, and strong flashing isn’t allowed on this device.",
+  empty: "Nothing in its collection can be shown here.",
+};
+
 const NO_LISTS = new Set<string>();
 
 export function RuleCheck() {
@@ -92,7 +100,7 @@ export function RuleCheck() {
                       <ToneBadge tone="neutral">Doesn’t fit</ToneBadge>
                     )}
                   </div>
-                  {rule.skipped && <p className="text-xs text-muted-foreground">{rule.skipped}</p>}
+                  {rule.skipped && <p className="text-xs text-muted-foreground">{SKIPPED[rule.skipped] ?? "What it shows can’t be shown here."}</p>}
                   <ul className="grid gap-0.5">
                     {rule.conditions.map((c, i) => (
                       <li key={i} className="flex items-start gap-1.5 text-xs">

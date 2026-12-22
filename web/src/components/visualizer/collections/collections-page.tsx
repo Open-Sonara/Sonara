@@ -9,6 +9,7 @@ import { Copy, Download, FileUp, Library, MoreHorizontal, Play, Plus, Repeat, Sh
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useThemes } from "@/components/layout/theme-bridge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -125,7 +126,9 @@ function CollectionMenu({ collection, canEdit }: { collection: VizCollection; ca
 }
 
 function CollectionCard({ collection, canEdit }: { collection: VizCollection; canEdit: boolean }) {
-  const places = placesWords(collection);
+  // Themes by name, not by id (the list is asked once for all cards, and only when one of them names a theme).
+  const themes = useThemes(collection.themes.length > 0);
+  const places = placesWords(collection, (id) => themes.data?.items.find((t) => t.id === id)?.name ?? "a theme that isn’t installed");
   return (
     <article className="group relative grid min-w-0 content-start gap-2" data-testid="viz-collection" data-id={collection.id}>
       <div className="relative">

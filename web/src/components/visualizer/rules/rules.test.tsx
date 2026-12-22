@@ -96,6 +96,15 @@ describe("the rules", () => {
     expect(within(screen.getAllByTestId("viz-rule")[1]).getByText(/gone/)).toBeInTheDocument();
   });
 
+  it("without conditions read “Always”, not “When always”", async () => {
+    const ANY = rule({ id: "33333333-3333-4333-8333-333333333333", name: "Everything", position: 2, conditions: { all: [] }, when: "Always", then: "Pulse" });
+    center.rules.mockResolvedValue({ items: [ANY] });
+    page();
+    const row = await screen.findByTestId("viz-rule");
+    expect(row).toHaveTextContent("Always →, then Pulse");
+    expect(row).not.toHaveTextContent(/When/);
+  });
+
   it("are switched off one by one at once", async () => {
     center.updateRule.mockImplementation(async () => {
       center.rules.mockResolvedValue({ items: [{ ...METAL, enabled: false }, EVENING] }); // what the server has now
@@ -163,6 +172,7 @@ describe("which rule would match", () => {
       items: [
         { id: METAL.id, name: "Metal", enabled: true, fits: true, wins: true, skipped: null, conditions: [{ says: "genre is Metal", fits: true, known: "Metal" }] },
         { id: EVENING.id, name: "Evenings", enabled: true, fits: false, wins: false, skipped: null, conditions: [{ says: "it’s between 21:00 and 06:00", fits: false, known: "14:10" }] },
+        { id: null, name: "Flashy", enabled: true, fits: true, wins: false, skipped: "strong", conditions: [] },
       ],
     });
     center.pick.mockResolvedValue({ preset: { ref: "builtin:aurora", name: "Aurora" }, collection: null, reason: "The rule “Metal” fits." });
@@ -176,6 +186,10 @@ describe("which rule would match", () => {
     expect(within(result).getByText("Decides")).toBeInTheDocument();
     expect(within(result).getByText("Doesn’t fit")).toBeInTheDocument();
     expect(result).toHaveTextContent("it’s 14:10");
+    // Why one that fits is passed over is a sentence, not the server's code.
+    expect(within(result).getByText("Fits, passed over")).toBeInTheDocument();
+    expect(result).toHaveTextContent("strong flashing isn’t allowed on this device");
+    expect(result).not.toHaveTextContent(/\bstrong\b(?! flashing)/);
   });
 
   it("offers another song when nothing plays", async () => {

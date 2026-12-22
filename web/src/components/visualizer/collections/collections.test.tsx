@@ -118,6 +118,15 @@ describe("the collections", () => {
     expect(screen.getByRole("heading", { name: "Kim’s" })).toBeInTheDocument();
   });
 
+  it("name the themes they play with, not their ids", async () => {
+    endpoints.themes.mockResolvedValue({ items: [{ id: "io.example.dusk", name: "Dusk", enabled: true }] });
+    center.collections.mockResolvedValue({ items: [listed(collection({ themes: ["io.example.dusk", "io.example.gone"] }))], next_cursor: null });
+    page(<CollectionsPage />);
+    const card = await screen.findByTestId("viz-collection");
+    await waitFor(() => expect(card).toHaveTextContent("with Dusk or a theme that isn’t installed"));
+    expect(card).not.toHaveTextContent("io.example");
+  });
+
   it("aren't offered to make for people who can't", async () => {
     api.capabilities.mockResolvedValue(vizCapabilities({ can_edit: false }));
     center.collections.mockResolvedValue({ items: [], next_cursor: null });

@@ -18,7 +18,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { useGallery } from "@/lib/viz-app/center/hooks";
 import { moved } from "@/lib/viz-app/center/collections";
 import { ruleExamples } from "@/lib/viz-app/center/rules";
-import type { RuleFields, VizRule } from "@/lib/viz-app/center/types";
+import type { RuleFields, RuleGroup, VizRule } from "@/lib/viz-app/center/types";
 import { useDeleteRule, useOrderRules, useRuleFields, useRules, useToggleRule } from "@/lib/viz-app/center/use-rules";
 import { useSaveVizSettings, useVizCapabilities, useVizSettings } from "@/lib/viz-app/use-visualizer";
 import { ReorderList, type RowMoves } from "../collections/reorder-list";
@@ -30,6 +30,9 @@ const PROBLEMS: Record<NonNullable<VizRule["problem"]>, string> = {
   category: "What it shows is of a kind you switched off: it’s passed over.",
   unreadable: "It comes from another version of Sonara and can’t be read here: it’s passed over.",
 };
+
+/** A rule without conditions fits every moment: it reads "Always → …", not "When always". */
+const always = (group: RuleGroup): boolean => ("all" in group ? group.all : group.any).length === 0;
 
 const draftOf = (rule: VizRule): RuleDraft => ({
   id: rule.id,
@@ -55,7 +58,14 @@ function RuleRow({ rule, editable, moves, onEdit, onDelete }: { rule: VizRule; e
       <div className={`grid min-w-0 flex-1 gap-0.5 ${rule.enabled ? "" : "opacity-60"}`}>
         <span className="text-sm font-medium">{rule.name}</span>
         <p className="text-sm text-pretty text-muted-foreground">
-          <span className="text-foreground">When</span> {rule.when || "always"} <span aria-hidden>→</span>
+          {always(rule.conditions) ? (
+            <span className="text-foreground">Always</span>
+          ) : (
+            <>
+              <span className="text-foreground">When</span> {rule.when}
+            </>
+          )}{" "}
+          <span aria-hidden>→</span>
           <span className="sr-only">, then</span> <span className="text-foreground">{rule.then}</span>
         </p>
         {rule.problem && (
