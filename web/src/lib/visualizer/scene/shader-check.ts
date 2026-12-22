@@ -322,6 +322,11 @@ class Preprocessor {
   readonly out: Token[] = [];
   private readonly macros = new Map<string, Macro>();
   private readonly asides: { on: boolean; done: boolean; sure: boolean }[] = [];
+  /**
+   * Every word written while macros are written out, in arguments and bodies on the way too: a macro can throw away
+   * what it was given, so the length of what comes out says nothing about the work it took.
+   */
+  private work = 0;
 
   constructor(
     defines: Readonly<Record<string, string | number>>,
@@ -401,6 +406,12 @@ class Preprocessor {
     return rangeOf(out, () => NO);
   }
 
+  /** Counts `n` more written words. */
+  private write(n: number, line: number): void {
+    this.work += n;
+    if (this.work > SHADER_LIMITS.written_out) throw tooLong(line);
+  }
+
   private expand(list: readonly Token[], hidden: ReadonlySet<string>, out: Token[]): void {
     if (hidden.size > 60) throw tooLong(list[0]?.line ?? 1);
     for (let i = 0; i < list.length; i += 1) {
@@ -408,9 +419,11 @@ class Preprocessor {
       const macro = token.kind === "name" && !hidden.has(token.text) ? this.macros.get(token.text) : undefined;
       if (!macro || (macro.params && list[i + 1]?.text !== "(")) {
         out.push(token);
+        this.write(1, token.line);
         if (out.length > SHADER_LIMITS.tokens) throw tooLong(token.line);
         continue;
       }
+      // Each argument is written out first, used or not, as drivers do (ANGLE among them): all of that is work.
       const args: Token[][] = [];
       if (macro.params) {
         let depth = 0;
@@ -431,8 +444,14 @@ class Preprocessor {
       const body: Token[] = [];
       for (const part of macro.body) {
         const at = part.kind === "name" && macro.params ? macro.params.indexOf(part.text) : -1;
-        if (at < 0) body.push({ ...part, line: token.line, at: -1 });
-        else for (const word of args[at] ?? []) body.push(word);
+        if (at < 0) {
+          body.push({ ...part, line: token.line, at: -1 });
+          this.write(1, token.line);
+        } else {
+          const arg = args[at] ?? [];
+          for (const word of arg) body.push(word);
+          this.write(arg.length, token.line);
+        }
         if (body.length > SHADER_LIMITS.tokens) throw tooLong(token.line);
       }
       this.expand(body, new Set(hidden).add(token.text), out);
