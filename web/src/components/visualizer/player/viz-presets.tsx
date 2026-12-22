@@ -39,7 +39,7 @@ function Note({ preset, blocked, dark }: { preset: VizPreset; blocked: boolean; 
 /** The view's menu: a list, the one on screen marked. */
 export function VizPresetList({ onPicked, className }: { onPicked?: () => void; className?: string }) {
   const { query, items } = usePlayerPresets();
-  const current = useVizPlayer((s) => s.shown?.ref ?? null);
+  const current = useVizPlayer((s) => (s.module ? null : (s.shown?.ref ?? null)));
   const blocked = useVizPlayer((s) => s.blocked);
   const scroller = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual is used as documented
@@ -95,7 +95,7 @@ export function VizPresetList({ onPicked, className }: { onPicked?: () => void; 
 /** Immersive's strip: stills side by side over the picture. */
 export function VizPresetStrip({ className }: { className?: string }) {
   const { query, items } = usePlayerPresets();
-  const current = useVizPlayer((s) => s.shown?.ref ?? null);
+  const current = useVizPlayer((s) => (s.module ? null : (s.shown?.ref ?? null)));
   const blocked = useVizPlayer((s) => s.blocked);
   const scroller = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual is used as documented

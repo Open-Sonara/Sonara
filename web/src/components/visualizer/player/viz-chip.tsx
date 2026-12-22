@@ -8,7 +8,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { chipText } from "@/lib/viz-app/chip";
-import { loadVizSession, useVizPlayer } from "@/lib/viz-app/player";
+import { hearsText, loadVizSession, useVizPlayer } from "@/lib/viz-app/player";
+import { useVizModule } from "./viz-module";
 
 const DOTS = {
   live: "bg-success",
@@ -30,7 +31,12 @@ export async function retryShown(): Promise<void> {
 export function VizChip({ dark = false, className }: { dark?: boolean; className?: string }) {
   const basis = useVizPlayer((s) => s.basis);
   const stage = useVizPlayer((s) => s.stage);
-  const text = chipText(basis, stage);
+  const moduleViz = useVizModule();
+  // A module that hears the analysis gets the page's, with the same basis; one that doesn't rests on nothing of it.
+  const text =
+    moduleViz && moduleViz.hears !== "analysis"
+      ? { tone: "quiet" as const, label: "Module visualizer", detail: `${hearsText(moduleViz.hears)} It draws in the module’s own frame. The music isn’t affected.`, action: null }
+      : chipText(basis, moduleViz ? null : stage);
   return (
     <Popover>
       <PopoverTrigger asChild>

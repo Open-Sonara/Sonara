@@ -18,6 +18,7 @@ import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { closeViz, useVizPlayer } from "@/lib/viz-app/player";
 import { VizChip } from "./viz-chip";
+import { useVizModule } from "./viz-module";
 import { VizAdjust } from "./viz-adjust";
 import { stepPreset, useVizKeys, useVizLyrics } from "./viz-controls";
 import { VizInfo } from "./viz-info";
@@ -57,6 +58,7 @@ const dark = "rounded-full bg-black/45 text-white backdrop-blur-sm hover:bg-blac
 export function VizImmersive() {
   const { track } = useDisplayedTrack();
   const shown = useVizPlayer((s) => s.shown);
+  const moduleViz = useVizModule();
   const stage = useVizPlayer((s) => s.stage);
   const needsClick = useVizPlayer((s) => s.needsClick);
   const from = useVizPlayer((s) => s.from);
@@ -128,7 +130,7 @@ export function VizImmersive() {
   }, [enter, leave]);
   useVizKeys("immersive", { onFullscreen: toggleFull, onInfo: () => setPanel((p) => (p === "info" ? null : "info")) });
 
-  const name = stage?.state === "stopped" ? "Lighter picture" : (shown?.name ?? "Starting…");
+  const name = moduleViz ? moduleViz.title : stage?.state === "stopped" ? "Lighter picture" : (shown?.name ?? "Starting…");
   const title = track ? `${track.title} · ${artistNames(track)}` : "Nothing plays";
   const iconButton = cn("min-[1920px]:size-12 [&_svg]:min-[1920px]:size-6", dark);
 
@@ -161,7 +163,7 @@ export function VizImmersive() {
           <DialogPrimitive.Title className="sr-only">Visualizer, immersive</DialogPrimitive.Title>
           <p className="sr-only" aria-live="polite">
             {track ? `${track.title} by ${artistNames(track)}. ` : ""}
-            {stage?.state === "stopped" ? "A lighter picture runs." : shown ? `Preset ${shown.name}.` : ""}
+            {moduleViz ? `${moduleViz.title}, a visualizer of ${moduleViz.moduleName}.` : stage?.state === "stopped" ? "A lighter picture runs." : shown ? `Preset ${shown.name}.` : ""}
           </p>
           <VizSurface place="immersive" className="absolute inset-0" insets={visible ? { top: room.top, right: 0, bottom: room.bottom, left: 0 } : undefined} />
 

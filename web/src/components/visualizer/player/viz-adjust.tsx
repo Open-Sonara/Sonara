@@ -12,6 +12,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { useVizPlayer, type VizQuickControl } from "@/lib/viz-app/player";
 import { useVizLook, useVizQuick } from "./viz-controls";
+import { useVizModule } from "./viz-module";
 
 const percent = (v: number) => `${Math.round(v * 100)} %`;
 
@@ -67,12 +68,15 @@ export function VizAdjust() {
   const look = useVizLook();
   const { quick, set, reset, changed } = useVizQuick();
   const name = useVizPlayer((s) => s.shown?.name ?? null);
+  const moduleViz = useVizModule();
   return (
     <div className="grid gap-4" data-testid="viz-adjust">
       <div className="grid gap-4" data-testid="viz-look">
         <SliderLine label="Intensity" value={look.intensity} min={0} max={1} step={0.05} disabled={!look.ready} onChange={(intensity) => look.set({ intensity })} />
         <SliderLine label="Brightness" value={look.brightness} min={0.1} max={1} step={0.05} disabled={!look.ready} onChange={(brightness) => look.set({ brightness })} />
-        <p className="text-xs text-muted-foreground">Yours for every picture, also in the settings.</p>
+        <p className="text-xs text-muted-foreground">
+          {moduleViz ? `Yours for every preset, also in the settings. ${moduleViz.title} draws by itself: they don’t change it.` : "Yours for every picture, also in the settings."}
+        </p>
       </div>
       {quick.length > 0 && (
         <section className="grid gap-4 border-t pt-4" aria-label={name ? `${name}’s own settings` : "The preset’s own settings"} data-testid="viz-quick">

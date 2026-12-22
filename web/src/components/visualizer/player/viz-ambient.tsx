@@ -19,6 +19,7 @@ import { closeViz, loadVizSession, useVizPlayer } from "@/lib/viz-app/player";
 import { usePlayerStore } from "@/stores/player-store";
 import { useVizDevice } from "./use-viz";
 import { VizChip } from "./viz-chip";
+import { useVizModule } from "./viz-module";
 import { VizSurface } from "./viz-surface";
 
 const DIM_AFTER_MS = 60_000;
@@ -77,6 +78,7 @@ export function VizAmbient() {
   const { track } = useDisplayedTrack();
   const playing = usePlayerStore((s) => s.isPlaying);
   const shown = useVizPlayer((s) => s.shown);
+  const moduleViz = useVizModule();
   const stage = useVizPlayer((s) => s.stage);
   const now = useNow(ambient.clock ? 10_000 : SHIFT_EVERY_MS);
   const [awake, setAwake] = useState(true);
@@ -177,7 +179,7 @@ export function VizAmbient() {
               <PlayerButton label="Leave ambient" onClick={() => closeViz()} size="md" className="rounded-full bg-black/45 text-white hover:bg-black/65 hover:text-white" testId="viz-ambient-close">
                 <X className="size-5" aria-hidden />
               </PlayerButton>
-              <span className="truncate text-sm text-white/85">{stage?.state === "stopped" ? "Ambient · a lighter picture" : shown ? `Ambient · ${shown.name}` : "Ambient"}</span>
+              <span className="truncate text-sm text-white/85">{moduleViz ? `Ambient · ${moduleViz.title}` : stage?.state === "stopped" ? "Ambient · a lighter picture" : shown ? `Ambient · ${shown.name}` : "Ambient"}</span>
             </div>
             <div className="grid justify-items-end gap-2">
               <VizChip dark />
