@@ -61,6 +61,8 @@ describe("Module visualizers in the gallery", () => {
     state.visualizers = [field, bars, stage("gone", "Gone", null, "io.example.gone", "Gone")];
     const view = show();
     const row = await screen.findByRole("region", { name: "Module visualizers" });
+    // nothing of Sonara's safety reaches into a module's frame, and the row says so
+    expect(row).toHaveTextContent("Sonara’s limits on flashing and motion don’t reach into them");
     const cards = screen.getAllByTestId("viz-module-visualizer");
     expect(cards.map((c) => c.dataset.ref)).toEqual(["io.example.waves:field", "io.example.bars:bars"]);
     expect(cards[0]).toHaveTextContent("Wave field");

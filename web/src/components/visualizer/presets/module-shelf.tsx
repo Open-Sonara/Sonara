@@ -112,7 +112,7 @@ export function ModuleShelf() {
         <h3 id="viz-shelf-modules" className="text-base font-semibold tracking-tight">
           Module visualizers
         </h3>
-        <p className="text-sm text-muted-foreground">Drawn by your modules in their own frame, instead of a preset. Start one to see it in the player.</p>
+        <p className="text-sm text-muted-foreground">Drawn by your modules in their own frame, instead of a preset, so Sonara’s limits on flashing and motion don’t reach into them. Start one to see it in the player.</p>
       </div>
       <ScrollRow label="Module visualizers" buttonsAt="top-[calc((min(16rem,70vw)*9/16)/2)]">
         {items.slice(0, SHELF_SIZE).map((item) => (
