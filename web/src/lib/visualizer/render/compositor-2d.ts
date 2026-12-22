@@ -6,7 +6,7 @@ import { BLENDS } from "../scene/common";
 import type { Mask } from "../scene/types";
 import { newSurface, sizeSurface, type Compositor, type Drawing, type FrameInput, visible } from "./compositor";
 import type { RunEffect, RunLayer, SceneRun, Surface } from "./run";
-import { cellsOf, FlashLimiter, GRID_H, GRID_W, type SafetySettings } from "./safety";
+import { cellsOf, FlashLimiter, GRID_H, GRID_W, SUB_H, SUB_W, type SafetySettings } from "./safety";
 import type { Size, StageMedia, TransitionModule, TransitionScene } from "./types";
 
 const OPERATION = new Map<string, GlobalCompositeOperation>(BLENDS.map((b) => [b.id, b.canvas]));
@@ -325,8 +325,10 @@ function adjust(ctx: CanvasRenderingContext2D, safety: SafetySettings, width: nu
 /** Brightness, contrast and the flash limiter, then onto the visible canvas. */
 class Final2d {
   private readonly limiter = new FlashLimiter(true);
-  private readonly cells = new Float32Array(GRID_W * GRID_H * 3);
+  private readonly parts = new Float32Array(SUB_W * SUB_H * 3);
   private probe: Surface | null = null;
+  /** Halving steps on the way down to the probe: one drawImage straight down to 128 × 72 skips pixels. */
+  private readonly steps: Surface[] = [];
   private keep: Surface | null = null;
   private last: Surface | null = null;
   private held: Surface | null = null;
@@ -349,11 +351,7 @@ class Final2d {
       return;
     }
     const { limiter } = this;
-    this.probe ??= surface({ willReadFrequently: true });
-    const small = fresh(this.probe, GRID_W, GRID_H);
-    small.imageSmoothingQuality = "medium";
-    small.drawImage(picture.canvas, 0, 0, GRID_W, GRID_H);
-    limiter.step(cellsOf(small.getImageData(0, 0, GRID_W, GRID_H).data, this.cells, true), dt, safety.flashing);
+    limiter.step(cellsOf(this.shrink(picture.canvas).getImageData(0, 0, SUB_W, SUB_H).data, this.parts, true), dt, safety.flashing);
     if (limiter.active && this.hasLast) this.hold(view, width, height);
     if (limiter.warm || limiter.active || safety.flashing === "reduced") {
       const w = Math.max(1, width >> 1);
@@ -362,6 +360,28 @@ class Final2d {
       fresh(this.last, w, h).drawImage(view.canvas, 0, 0, w, h);
       this.hasLast = true;
     } else this.hasLast = false;
+  }
+
+  /** The picture at SUB_W × SUB_H, every pixel in it: halved while it is more than twice as large, then scaled once. */
+  private shrink(source: HTMLCanvasElement): CanvasRenderingContext2D {
+    let from = source;
+    let width = source.width;
+    let height = source.height;
+    let n = 0;
+    while (width > SUB_W * 2 || height > SUB_H * 2) {
+      width = Math.max(SUB_W, Math.ceil(width / 2));
+      height = Math.max(SUB_H, Math.ceil(height / 2));
+      this.steps[n] ??= surface();
+      const step = fresh(this.steps[n], width, height);
+      step.drawImage(from, 0, 0, width, height);
+      from = step.canvas;
+      n += 1;
+    }
+    this.probe ??= surface({ willReadFrequently: true });
+    const small = fresh(this.probe, SUB_W, SUB_H);
+    small.imageSmoothingQuality = "medium";
+    small.drawImage(from, 0, 0, SUB_W, SUB_H);
+    return small;
   }
 
   /** Lays the last picture over this one, as strongly as each cell needs. */
@@ -383,8 +403,9 @@ class Final2d {
   }
 
   dispose(): void {
-    for (const s of [this.probe, this.keep, this.last, this.held]) if (s) s.canvas.width = s.canvas.height = 0;
+    for (const s of [this.probe, this.keep, this.last, this.held, ...this.steps]) if (s) s.canvas.width = s.canvas.height = 0;
     this.probe = this.keep = this.last = this.held = null;
+    this.steps.length = 0;
   }
 }
 

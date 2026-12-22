@@ -20,7 +20,7 @@ import { demoRestriction } from "@/lib/auth/demo";
 import { useReducedMotion } from "@/lib/timemachine/motion";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
-import type { SafetySettings } from "@/lib/visualizer/render/safety";
+import type { SafetySettings } from "@/lib/visualizer/render/safety-settings";
 import type { StageProblem } from "@/lib/visualizer/render/types";
 import type { PresetDocument, Transform } from "@/lib/visualizer/scene/types";
 import { presetPath, vizApi } from "@/lib/viz-app/api";

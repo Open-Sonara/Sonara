@@ -118,6 +118,20 @@ describe("what it costs", () => {
     expect(codes(`float f0(float x) { return x; }\n${calls}\n${draw("sum = f40(1.0);")}`)).toEqual([expect.stringContaining("size")]);
   });
 
+  it("counts the work of writing out arguments too, also of those the macro throws away", () => {
+    // 98,304 words in G5, given to a macro that drops them, 6,000 times: once took 20 s and found nothing.
+    const grow = ["#define G0 a a a a a a a a", ...[1, 2, 3, 4].map((i) => `#define G${i} ${Array(8).fill(`G${i - 1}`).join(" ")}`), "#define G5 G4 G4 G4", "#define F(x) 1"];
+    const text = draw("float k = 0.0;\n" + "k+=F(G5);\n".repeat(6000), grow.join("\n"));
+    expect(text.length).toBeLessThan(64 * 1024);
+    const start = performance.now();
+    const { issues } = checkShader(text);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(issues).toEqual([{ line: expect.any(Number), code: "size", message: expect.stringContaining("far too long") }]);
+    expect(issues[0].line).toBeGreaterThan(10);
+    // The same few words, only a few times: that is fine.
+    expect(codes(draw("float k = F(G1) + F(G2);", grow.join("\n")))).toEqual([]);
+  });
+
   it("only counts what runs", () => {
     expect(checkShader(draw("sum = 1.0;", "float unused(vec2 p) { while (true) {} return 0.0; }")).issues).toEqual([]);
     expect(checkShader(draw("#ifdef SLOW\nwhile (true) {}\n#else\nsum = 1.0;\n#endif")).issues).toEqual([]);

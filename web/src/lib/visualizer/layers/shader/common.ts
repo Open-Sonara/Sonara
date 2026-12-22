@@ -122,10 +122,17 @@ export function rangesOf(params: readonly DeclaredParam[]): Record<string, Range
   return out;
 }
 
-/** Checks code from elsewhere: loops nobody can count get a limit, a lower one where they are nested. */
+/** Why a shader isn't read any further: limits on rounds don't change those. */
+const REFUSED = new Set<ShaderIssue["code"]>(["length", "size", "recursion", "brackets"]);
+
+/**
+ * Checks code from elsewhere: loops nobody can count get a limit, a lower one where they are nested. Only loops make
+ * it check again; a shader it refused for its length or its macros stays refused without the same work once more.
+ */
 export function checkForeign(text: string, options: Parameters<typeof checkShader>[1]): ShaderReport {
   let report = checkShader(text, options);
   for (const guard of GUARDS) {
+    if (report.issues.some((i) => REFUSED.has(i.code))) break;
     if (!report.issues.some((i) => i.code === "endless" || i.code === "rounds" || i.code === "reads")) break;
     report = checkShader(text, { ...options, guard });
     if (!report.guarded.length) break;

@@ -25,7 +25,7 @@ vec3 behind(vec2 q, float t) {
     vec2 at = vec2(sin(t * (0.21 + 0.07 * k) + k * 2.4) * 0.9, cos(t * (0.17 + 0.05 * k) + k * 1.7) * 0.55);
     float level = i == 0 ? lows : i == 1 ? mids : highs;
     float r = 0.48 + 0.12 * level;
-    c += ramp(k / 2.0) * exp(-dot(q - at, q - at) / (r * r)) * (0.5 + 0.5 * level);
+    c += ramp(k / 2.0) * exp(-dot(q - at, q - at) / (r * r)) * (0.6 + 0.4 * level);
   }
   return c;
 }
@@ -71,9 +71,9 @@ export default definePreset({
   mappings: [
     glass.move("bass", "spread", 0.1, 0.8, { attack: 220, release: 1200 }),
     glass.move("treble", "edges", 0, 1, { attack: 150, release: 600 }),
-    glass.move("bass", "lows", 0, 1, { attack: 250, release: 900 }),
-    glass.move("mid", "mids", 0, 1, { attack: 250, release: 900 }),
-    glass.move("treble", "highs", 0, 1, { attack: 250, release: 900 }),
+    glass.move("bass", "lows", 0, 1, { attack: 400, release: 1400 }),
+    glass.move("mid", "mids", 0, 1, { attack: 400, release: 1400 }),
+    glass.move("treble", "highs", 0, 1, { attack: 400, release: 1400 }),
   ],
   flashing: "none",
   motion: "low",
