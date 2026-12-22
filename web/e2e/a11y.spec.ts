@@ -91,6 +91,20 @@ for (const theme of ["dark", "light"] as const) {
             await expect(page.getByTestId("viz-opened").getByTestId("viz-preset")).toBeVisible();
             await expect(page.getByTestId("viz-presets").getByTestId("viz-preset").first()).toBeVisible();
           });
+          // The preset editor (U3): every part, on a phone the summaries that say they need a wider screen, and the layer picker.
+          await visit("/visualizer/edit/builtin%3Aaurora", "visualizer editor", async () => void (await expect(page.getByTestId("viz-edit-simple")).toBeVisible()));
+          for (const [tab, id] of [["Layers", "viz-edit-layers"], ["React to music", "viz-edit-react"], ["Nodes", "viz-edit-nodes"], ["Controls", "viz-edit-controls"], ["Details", "viz-edit-details"]] as const) {
+            await page.getByRole("tab", { name: tab }).click();
+            await expect(page.getByTestId(id).or(page.getByTestId("viz-edit-wider"))).toBeVisible();
+            await audit(page, `visualizer editor: ${tab}`, findings);
+          }
+          if (!mobile) {
+            await page.getByRole("tab", { name: "Layers" }).click();
+            await page.getByTestId("viz-add-layer").click();
+            await expect(page.getByTestId("viz-layer-picker")).toBeVisible();
+            await audit(page, "visualizer editor: layer picker", findings, '[data-testid="viz-layer-picker"]');
+            await page.keyboard.press("Escape");
+          }
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
