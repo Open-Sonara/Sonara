@@ -32,7 +32,11 @@ async function presets(signal?: AbortSignal): Promise<VizPreset[]> {
 export const vizPickerApi = {
   presets,
   collections: () => api.get<{ items: VizChoice[] }>(`${VIZ_API}/collections`, { query: { limit: PAGE } }),
-  lights: () => api.get<{ items: VizChoice[] }>(`${VIZ_API}/lights`),
+  /** `GET /visualizer/lights` answers with the lights this person may use under `lights` (and refuses while they're off). */
+  lights: async (): Promise<{ items: VizChoice[] }> => {
+    const answer = await api.get<{ lights?: VizChoice[] }>(`${VIZ_API}/lights`);
+    return { items: (answer.lights ?? []).map(({ id, name }) => ({ id, name })) };
+  },
 };
 
 export const vizPickerKeys = {

@@ -18,6 +18,8 @@ describe("visualizer.* events", () => {
     expect(changed({ what: "device", device_id: "d" })).toEqual([vizKeys.device("d")]);
     expect(changed({ what: "marks", preset_ref: "builtin:aurora" })).toEqual([vizKeys.presets, vizKeys.picks]);
     expect(changed({ what: "rules" })).toEqual([vizKeys.rules, vizKeys.picks]);
+    expect(changed({ what: "lights" })).toEqual([vizKeys.lights]);
+    expect(changed({ what: "overlays", overlay_id: "o" })).toEqual([vizKeys.overlays, vizKeys.sessions]);
     expect(changed({ what: "something new" })).toEqual([]);
     expect(staleKeys(event("visualizer.companion.connected"))).toEqual([vizKeys.sessions]);
     expect(staleKeys(event("visualizer.analysis.ready"))).toEqual([vizKeys.analysis]);
