@@ -285,7 +285,7 @@ function DisplayScreen({ userId, settings, capabilities, lyricsPrefs }: { userId
         className={cn("absolute inset-x-0 top-0 flex items-start gap-3 bg-gradient-to-b from-black/70 to-transparent p-4 sm:p-6", !reduced && "transition-opacity duration-300", shown ? "opacity-100" : "pointer-events-none opacity-0")}
       >
         <div className="min-w-0 space-y-1">
-          <p className="flex items-center gap-2 text-sm font-medium">
+          <p className="flex items-center gap-2 text-sm font-medium" data-testid="display-status" data-state={status.tone}>
             <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", TONE_DOT[status.tone])} />
             <span className="truncate">{status.title}</span>
           </p>

@@ -78,7 +78,7 @@ function Content({ children }: { children: ReactNode }) {
     );
   if (!settings.data) return <ErrorState error={settings.error} title="Couldn’t load the visualizer" onRetry={() => void settings.refetch()} />;
   if (!on) return <VisualizerOff by={settings.data.server_enabled ? "person" : "server"} />;
-  if (page && vizBuilt(page.key) && !(page.part && capabilities.isPending) && !canOpenVizPage(user, page.key, capabilities.data)) return <VisualizerAccessNeeded page />;
+  if (page && vizBuilt(page.key) && !(page.part && capabilities.isPending) && !canOpenVizPage(user, page.key, capabilities.data)) return <VisualizerAccessNeeded page lights={page.key === "lights"} />;
   return children;
 }
 

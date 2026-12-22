@@ -165,7 +165,7 @@ function CompanionRow({ companion, players, onChanged }: { companion: Companion;
   });
   const follows = companion.session ? (players.find((p) => p.session === companion.session)?.name ?? "a player that isn’t on") : "nobody, nothing plays";
   return (
-    <li className="grid gap-3 rounded-xl border p-3 sm:p-4">
+    <li className="grid gap-3 rounded-xl border p-3 sm:p-4" data-testid="companion" data-role={companion.role}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid min-w-0 gap-1">
           <p className="flex flex-wrap items-center gap-2">

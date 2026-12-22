@@ -192,7 +192,7 @@ export function ActionEditor({ action, onChange, shared = false }: { action: Rul
           <div className="flex flex-wrap items-center gap-3">
             <RadioGroupItem value="collection" id={`${id}-collection`} disabled={!collectionList.length} />
             <label htmlFor={`${id}-collection`} className="text-sm">
-              A collection{!collectionList.length && collections.isSuccess ? (shared ? " (none is shared with the server yet)" : " (you have none yet)") : ""}
+              A collection{!collectionList.length && collections.isSuccess ? (shared ? " (none shared yet)" : " (you have none yet)") : ""}
             </label>
             {mode === "collection" && collectionList.length > 0 && (
               <SelectField

@@ -33,7 +33,7 @@ export function LightsPower({ answer, deviceId = null, compact = false }: { answ
       <SwitchRow
         className="py-0"
         title="Lights"
-        disabled={absent !== null}
+        // only the switch is disabled: the reason beside it has to stay readable (a faded row fails contrast)
         description={
           absent ??
           (session

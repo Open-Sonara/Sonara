@@ -121,6 +121,34 @@ for (const theme of ["dark", "light"] as const) {
               await page.request.delete(`/api/v1/visualizer/timelines/${timeline.timeline.id}`, { headers });
             }
           }
+          // Phase 44 (U5): displays and overlays, an overlay's builder, lights, adding a light, a display, a playlist's own picture
+          await visit("/visualizer/displays", "visualizer displays", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Who may follow your music" })).toBeVisible()));
+          const vizOverlay = await page.request.post("/api/v1/visualizer/overlays", { data: { name: unique("A11y overlay") }, headers });
+          if (vizOverlay.ok()) {
+            const { id } = (await vizOverlay.json()) as { id: string };
+            try {
+              await visit(`/visualizer/displays/overlays/${id}`, "visualizer overlay builder", async () => void (await expect(page.getByTestId("overlay-preview")).toBeVisible()));
+            } finally {
+              await page.request.delete(`/api/v1/visualizer/overlays/${id}`, { headers });
+            }
+          }
+          await visit("/visualizer/lights", "visualizer lights", async () => void (await expect(page.getByRole("heading", { level: 2, name: "Your lights" })).toBeVisible()));
+          await visit("/visualizer/lights/devices/new", "visualizer new light", async () => {
+            await page.getByRole("radio", { name: /Home Assistant/ }).check();
+            await page.getByRole("textbox", { name: "Address" }).fill("http://192.168.7.11:8123");
+            await expect(page.getByText(/token travels unencrypted/)).toBeVisible();
+          });
+          await visit("/visualizer-display", "visualizer display", async () => void (await expect(page.getByTestId("display-status")).toBeVisible()));
+          await visit(`/playlists/${playlist.id}`, "visualizer for a playlist", async () => {
+            await expect(page.getByTestId("playlist-entries").getByTestId("track-row").first()).toBeVisible();
+            const more = page.getByRole("button", { name: /^More actions for / }).first();
+            await more.click();
+            const item = page.getByRole("menuitem", { name: "Visualizer for this playlist…" });
+            if (await item.isVisible().catch(() => false)) {
+              await item.click();
+              await expect(page.getByTestId("viz-for-dialog")).toBeVisible();
+            } else await page.keyboard.press("Escape");
+          });
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
