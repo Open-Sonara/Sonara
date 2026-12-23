@@ -39,6 +39,7 @@ COMPONENT_REF = r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]
 # a preset that comes with Sonara, or the package id of a template (Phase 44)
 VISUALIZER_PRESET = r"^(?:builtin:[a-z0-9][a-z0-9_-]{0,39}|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+)$"
 VISUALIZER_SINCE = (1, 16, 0)
+HIDDEN_SCROLLBARS_SINCE = (1, 16, 1)  # effects.scrollbars "hidden"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 # (foreground token, background token, minimum ratio)
 CHECKS: tuple[tuple[str, str, float], ...] = (
@@ -221,7 +222,8 @@ class Effects(_Part):
     blur: bool = False  # frosted panels and menus
     motion: Literal["full", "reduced", "none"] = "full"  # people's reduced-motion setting always wins
     borders: Literal["none", "subtle", "strong"] = "subtle"
-    scrollbars: Literal["thin", "default"] = "default"
+    # hidden (from 1.16.1): no scrollbar shown; everything still scrolls
+    scrollbars: Literal["thin", "default", "hidden"] = "default"
 
 
 class Icons(_Part):
@@ -348,6 +350,13 @@ class ThemeManifest(BaseModel):
             since = ".".join(str(part) for part in VISUALIZER_SINCE)
             raise ValueError(
                 f"components.now_playing.visualizer_… need minimum_sonara_version {since} or later"
+            )
+        if self.components.effects.scrollbars == "hidden" and (
+            mf.parse_version(self.minimum_sonara_version) < HIDDEN_SCROLLBARS_SINCE
+        ):
+            since = ".".join(str(part) for part in HIDDEN_SCROLLBARS_SINCE)
+            raise ValueError(
+                f'components.effects.scrollbars "hidden" needs minimum_sonara_version {since} or later'
             )
         return self
 

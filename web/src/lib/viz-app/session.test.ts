@@ -227,6 +227,25 @@ describe("the player's picture", () => {
     expect(live.liveReport).toHaveBeenCalledWith(expect.objectContaining({ event: "preset", preset_ref: "builtin:vinyl", previous_preset_ref: "builtin:halo" }));
   });
 
+  it("still shows a preset when the song begins while it asks what to show (opened as the song started)", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    server.pick.mockImplementationOnce(() => new Promise((done) => (answer = done))).mockResolvedValue(picked("builtin:halo"));
+    const session = vizSession();
+    session.update({ settings, device: DEVICE_DEFAULTS, track: null, on: true });
+    openViz("view");
+    session.place(document.createElement("div"), "view");
+    await until(() => server.pick.mock.calls.length === 1);
+    expect(server.pick.mock.calls[0][0]).toMatchObject({ track_id: null });
+    // The song arrives while the server still thinks about "no song"; its answer comes after.
+    session.update({ track: track("t1") });
+    await settle();
+    answer(picked("builtin:vinyl"));
+    await until(() => stage()?.shows.length === 1);
+    expect(stage().shows.map((s) => s.ref)).toEqual(["builtin:halo"]);
+    expect(server.pick.mock.calls.at(-1)?.[0]).toMatchObject({ track_id: "t1" });
+    expect(useVizPlayer.getState().shown?.ref).toBe("builtin:halo");
+  });
+
   it("keeps a person's choice for the song, then follows the server again", async () => {
     server.pick.mockResolvedValue(picked("builtin:halo"));
     const session = start();

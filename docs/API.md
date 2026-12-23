@@ -1925,7 +1925,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 | `headers` | `style` (plain \| gradient \| artwork_blur \| glow) |
 | `background` | `style` (solid \| gradient \| glow \| image; image needs `images.background`), `gradient_angle` 0–360, `component` |
 | `typography` | `heading_font` (a font, null = the theme's), `scale` 0.85–1.25, `heading_weight` (400–800, null = Sonara's own), `letter_spacing` (tight \| normal \| wide), `uppercase_labels` |
-| `effects` | `glow` (none \| soft \| strong), `blur`, `motion` (full \| reduced \| none; people's reduced-motion setting wins), `borders` (none \| subtle \| strong), `scrollbars` (thin \| default) |
+| `effects` | `glow` (none \| soft \| strong), `blur`, `motion` (full \| reduced \| none; people's reduced-motion setting wins), `borders` (none \| subtle \| strong), `scrollbars` (thin \| default \| hidden; hidden from 1.16.1) |
 | `icons` | `stroke` (thin \| regular \| bold) |
 
 `component`, `artwork_component` and `visualizer` name a custom component as `"<module id>:<component id>"` of a module the theme lists in `requires` (targets `seek_bar`, `artwork`, `visualizer`, `background`; see Modules).

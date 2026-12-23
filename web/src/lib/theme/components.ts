@@ -125,7 +125,7 @@ export const PART_FIELDS: { [P in ThemeComponentPart]: { [F in keyof ThemeCompon
     blur: { kind: "boolean", label: "Frosted panels and menus", on: "On", off: "Off" },
     motion: { kind: "choice", label: "Motion", options: o(["full", "Full"], ["reduced", "Reduced"], ["none", "None"]) },
     borders: { kind: "choice", label: "Borders", options: o(["none", "None"], ["subtle", "Subtle"], ["strong", "Strong"]) },
-    scrollbars: { kind: "choice", label: "Scrollbars", options: o(["thin", "Thin"], ["default", "Default"]) },
+    scrollbars: { kind: "choice", label: "Scrollbars", options: o(["thin", "Thin"], ["default", "Default"], ["hidden", "Hidden"]) },
   },
   icons: {
     stroke: { kind: "choice", label: "Icon lines", options: o(["thin", "Thin"], ["regular", "Regular"], ["bold", "Bold"]) },

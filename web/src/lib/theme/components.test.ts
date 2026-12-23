@@ -126,6 +126,10 @@ describe("overrides", () => {
       typography: { scale: 1.1 },
     });
     expect(cleanOverrides("x")).toEqual({});
+    // Scrollbars: thin, default or hidden.
+    expect(cleanOverrides({ effects: { scrollbars: "hidden" } })).toEqual({ effects: { scrollbars: "hidden" } });
+    expect(cleanOverrides({ effects: { scrollbars: "invisible" } })).toEqual({});
+    expect(componentAttributes(mergeComponents(null, { effects: { scrollbars: "hidden" } })).attrs["data-scrollbars"]).toBe("hidden");
     // style "module" needs its component, and a component needs style "module".
     expect(cleanOverrides({ seek_bar: { style: "module" } })).toEqual({});
     expect(cleanOverrides({ seek_bar: { component: "io.example.x:bars", bars: 60 } })).toEqual({ seek_bar: { bars: 60 } });

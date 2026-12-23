@@ -144,6 +144,15 @@ html[data-scrollbars="thin"] * {
   scrollbar-width: thin;
 }
 
+/* Hidden: no scrollbar anywhere; pages and lists still scroll with the wheel, the touchpad, the keys and touch. */
+html[data-scrollbars="hidden"],
+html[data-scrollbars="hidden"] * {
+  scrollbar-width: none;
+}
+html[data-scrollbars="hidden"] ::-webkit-scrollbar {
+  display: none;
+}
+
 html[data-motion="none"] *,
 html[data-motion="none"] *::before,
 html[data-motion="none"] *::after {

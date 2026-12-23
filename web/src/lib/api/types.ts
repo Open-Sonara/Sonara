@@ -5003,7 +5003,7 @@ export interface ThemeComponents {
     blur: boolean;
     motion: "full" | "reduced" | "none";
     borders: "none" | "subtle" | "strong";
-    scrollbars: "thin" | "default";
+    scrollbars: "thin" | "default" | "hidden";
   };
   icons: { stroke: "thin" | "regular" | "bold" };
 }

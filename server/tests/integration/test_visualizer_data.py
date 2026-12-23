@@ -236,6 +236,18 @@ def test_a_theme_can_say_what_the_visualizer_begins_with() -> None:
     assert themes.DEFAULT_COMPONENTS["now_playing"]["visualizer_preset"] is None
 
 
+def test_a_theme_can_hide_scrollbars_from_1_16_1() -> None:
+    hidden = {**_theme("1.16.1"), "components": {"effects": {"scrollbars": "hidden"}}}
+    assert themes.ThemeManifest.model_validate(hidden).components.effects.scrollbars == "hidden"
+    with pytest.raises(ValueError, match=r"1\.16\.1 or later"):
+        themes.ThemeManifest.model_validate({**hidden, "minimum_sonara_version": "1.16.0"})
+    with pytest.raises(ValueError, match="scrollbars"):
+        themes.ThemeManifest.model_validate(
+            {**hidden, "components": {"effects": {"scrollbars": "invisible"}}}
+        )
+    assert themes.DEFAULT_COMPONENTS["effects"]["scrollbars"] == "default"
+
+
 # --- the server's settings ---------------------------------------------------------------------------------------------------------------
 
 

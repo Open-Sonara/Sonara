@@ -230,6 +230,8 @@ export class PlayerSession {
   private shown: LoadedPreset | null = null;
   private shownCause: VizCause = "fallback";
   private showing = 0;
+  /** Counts `decide` calls: one that waited for an older song starts over only while it's the newest. */
+  private deciding = 0;
   private readonly documents = new Map<PresetRef, LoadedPreset>();
   private readonly controlsToSave = new Map<PresetRef, { values: Record<string, ParamValue> | null; timer: ReturnType<typeof setTimeout> | null }>();
 
@@ -819,6 +821,7 @@ export class PlayerSession {
   /** What shows when nobody chose: a choice that still holds, the server's pick, or this device's order. */
   private async decide(first: boolean): Promise<void> {
     if (!this.stage || (this.mode === null && this.surfaces.length === 0)) return;
+    const mine = (this.deciding += 1);
     if (holds(this.held, this.trackId) && !this.moduleGone(this.held!.ref)) {
       const ids = parseModuleVizRef(this.held!.ref);
       if (ids) {
@@ -840,7 +843,12 @@ export class PlayerSession {
       return;
     }
     const [answer] = await Promise.all([this.pick(), timeline]);
-    if (this.trackId !== trackId) return;
+    if (this.trackId !== trackId) {
+      // The song changed while this waited (the picture opened as a song began): with nothing on screen yet, and no newer
+      // decision under way, this one starts over for the song that plays now. Otherwise "Starting…" stayed until the next song.
+      if (mine === this.deciding && !this.shown && !this.module) void this.decide(first);
+      return;
+    }
     this.applyMode();
     if (await this.showTimeline()) return;
     if (answer?.collection) {

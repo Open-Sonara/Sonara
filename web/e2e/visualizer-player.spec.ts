@@ -175,10 +175,12 @@ test.describe("the visualizer in the player", () => {
     await page.keyboard.press("Escape");
     await expect(full).toBeHidden();
 
-    // Narrow: the bar's button goes under More.
+    // Narrow: the bar keeps its Visualizer button (Full screen goes under More first).
     await page.setViewportSize({ width: 820, height: 900 });
+    await expect(bar.getByTestId("player-visualizer-toggle")).toBeVisible();
     await bar.getByTestId("player-more").click();
-    await expect(page.getByTestId("more-visualizer")).toBeVisible();
+    await expect(page.getByTestId("more-fullscreen")).toBeVisible();
+    await expect(page.getByTestId("more-visualizer")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1440, height: 900 });
     const pause = bar.getByTestId("player-play-pause");

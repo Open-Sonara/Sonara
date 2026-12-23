@@ -10,6 +10,15 @@ import { initialPlayerData, selectCurrentEntry, usePlayerStore } from "@/stores/
 import { useUiStore } from "@/stores/ui-store";
 import { MiniPlayer } from "./mini-player";
 
+vi.mock("@/lib/auth/auth-provider", () => ({
+  useAuth: () => ({ user: null, features: null, preferences: null, applyPreferences: () => undefined }),
+}));
+let vizAvailable = false;
+vi.mock("@/components/visualizer/player/use-viz", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/visualizer/player/use-viz")>()),
+  useVizAvailable: () => vizAvailable,
+}));
+
 const track = (n: number): Track => ({
   id: `t${n}`,
   title: `Song ${n}`,
@@ -48,6 +57,7 @@ const connectBefore = useConnectStore.getState();
 beforeEach(() => {
   usePlayerStore.setState({ ...initialPlayerData });
   useUiStore.setState({ fullScreenPlayerOpen: false });
+  vizAvailable = false;
 });
 
 afterEach(() => {
@@ -125,5 +135,18 @@ describe("MiniPlayer (phones)", () => {
     // This device's own queue stays where it was.
     expect(usePlayerStore.getState().index).toBe(1);
     expect(usePlayerStore.getState().isPlaying).toBe(false);
+  });
+
+  it("has the Visualizer's button while the Visualizer is there (hidden below 400 px), and none when it isn't", () => {
+    usePlayerStore.getState().setQueue([track(1)], 0, { autoplay: false });
+    const { unmount } = renderMini();
+    expect(screen.queryByTestId("mini-visualizer-toggle")).toBeNull();
+    unmount();
+    vizAvailable = true;
+    renderMini();
+    const button = screen.getByRole("button", { name: "Visualizer" });
+    expect(button).toHaveAttribute("data-testid", "mini-visualizer-toggle");
+    expect(button).toHaveClass("hidden", "min-[400px]:grid");
+    expect(button).toHaveAttribute("aria-pressed", "false");
   });
 });

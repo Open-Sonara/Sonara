@@ -15,8 +15,11 @@ export const BAR_GAP = 4;
 export const BAR_GROUP_GAP = 10;
 export const BAR_SLIDER = 72;
 
-/** What leaves the row first. Lyrics, Queue, the mute button and "More" always stay. */
-export const COLLAPSE_ORDER: readonly CollapsibleControl[] = ["visualizer", "fullscreen", "devices", "volume-slider", "now-playing", "video"];
+/**
+ * What leaves the row first. Lyrics, Queue, the mute button and "More" always stay; the Visualizer goes last, so it's on
+ * the bar at every width the bar is shown at (a zoomed-in browser too), not only under More.
+ */
+export const COLLAPSE_ORDER: readonly CollapsibleControl[] = ["fullscreen", "devices", "volume-slider", "now-playing", "video", "visualizer"];
 
 /** Which buttons exist at all: a track with a music video, Sonara Connect switched on, the Visualizer (Phase 44). */
 export interface BarButtons {

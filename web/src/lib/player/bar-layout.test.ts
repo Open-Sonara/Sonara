@@ -38,12 +38,19 @@ describe("the Visualizer's button in the bar", () => {
     expect(controlsWidth(new Set(["visualizer"]), withViz)).toBe(342);
   });
 
-  it("is the first to move into More, and only when it's there", () => {
+  it("is the last to move into More, and only when it's there", () => {
     expect([...collapsedControls(378, withViz)]).toEqual([]);
-    expect([...collapsedControls(370, withViz)]).toEqual(["visualizer"]);
-    expect([...collapsedControls(330, withViz)]).toEqual(["visualizer", "fullscreen"]);
+    expect([...collapsedControls(370, withViz)]).toEqual(["fullscreen"]);
+    expect([...collapsedControls(220, withViz)]).toEqual(["fullscreen", "devices", "volume-slider", "now-playing"]);
+    expect([...collapsedControls(180, withViz)]).toEqual(["fullscreen", "devices", "volume-slider", "now-playing", "visualizer"]);
     expect([...collapsedControls(330, all)]).toEqual(["fullscreen"]);
     expect(controlsWidth(collapsedControls(10, withViz), withViz)).toBe(controlsWidth(collapsedControls(10, all), all));
+  });
+
+  it("stays in the row at the narrowest bar (a 768 px window leaves about 200 px for these controls)", () => {
+    expect(collapsedControls(200, withViz).has("visualizer")).toBe(false);
+    expect(controlsWidth(collapsedControls(200, withViz), withViz)).toBe(188);
+    expect(collapsedControls(200, { video: true, devices: true, visualizer: true }).has("visualizer")).toBe(false);
   });
 });
 

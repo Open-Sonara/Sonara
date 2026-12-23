@@ -355,7 +355,8 @@
           "default": "default",
           "enum": [
             "thin",
-            "default"
+            "default",
+            "hidden"
           ],
           "title": "Scrollbars",
           "type": "string"
