@@ -183,7 +183,7 @@ function MoreMenu({ collapsed, hasQueue, devices }: { collapsed: ReadonlySet<Col
 /**
  * The player bar's right-hand controls, in groups with one button size and equal gaps: [video, Now playing,
  * Lyrics, Queue] · [Devices] · [Volume] · [Visualizer, Full screen, More]. It measures its own width and moves the less-used
- * controls into "More" when they don't fit, so nothing clips or wraps (the Visualizer last of all).
+ * controls into "More" when they don't fit, so nothing clips or wraps ("Now playing view" first, the Visualizer last of all).
  */
 export function PlayerExtras() {
   const ref = useRef<HTMLDivElement>(null);

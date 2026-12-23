@@ -10,7 +10,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - **Scrollbars can be hidden:** Settings → Appearance → Customize → Effects → Scrollbars has a third choice, Hidden. The page, the side panel and lists show no scrollbar, and you still scroll them with the mouse wheel, the touchpad, the keyboard or touch. Themes can choose it too (`effects.scrollbars: "hidden"`).
 
 ### Changed
-- **The Visualizer's button stays on the player bar:** it used to be the first button to move into More when the bar got narrow, which happens in a smaller window or a zoomed-in browser. Now it's the last, so it stays on the bar down to the narrowest bar. Phone-sized screens have it in the small player too, from 400 pixels wide.
+- **The Visualizer's button stays on the player bar:** it used to be the first button to move into More when the bar got narrow, which happens in a smaller window (1366 pixels wide or less, with Sonara Connect) or a zoomed-in browser. Now it's the last, so it stays on the bar down to the narrowest bar. The "Now playing view" button moves into More first instead (Lyrics and Queue open the same side panel), so a 1280-pixel window keeps both Full screen and the Visualizer. Phone-sized screens have the Visualizer in the small player too, from 400 pixels wide.
 
 ### Fixed
 - **The Visualizer no longer stays on "Starting…":** when the picture was opened while a song was still starting, its question about what to show for the song came back after the song had changed, and the picture waited for the next song. It now shows a preset for the song that plays.

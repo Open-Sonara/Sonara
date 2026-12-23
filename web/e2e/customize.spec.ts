@@ -246,7 +246,9 @@ test.describe("customize everything", () => {
       expect(asset.headers()["content-security-policy"]).toContain("sandbox allow-scripts");
       expect(asset.headers()["content-security-policy"]).toContain("connect-src 'none'");
 
-      // Now Playing shows the visualizer while something plays.
+      // Now Playing shows the visualizer while something plays (wide enough for the bar's "Now playing view", which a
+      // 1280 px window with Connect puts under More).
+      await page.setViewportSize({ width: 1440, height: 900 });
       if (album) {
         await page.goto(`/albums/${album.id}`);
         await page.getByTestId("collection-play").click();

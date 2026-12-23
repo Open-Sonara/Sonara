@@ -13,17 +13,17 @@ describe("the player bar's controls", () => {
   it("move the less-used ones into More in a fixed order as the space shrinks", () => {
     expect([...collapsedControls(400, all)]).toEqual([]);
     expect([...collapsedControls(342, all)]).toEqual([]);
-    expect([...collapsedControls(330, all)]).toEqual(["fullscreen"]);
-    expect([...collapsedControls(290, all)]).toEqual(["fullscreen", "devices"]);
-    expect([...collapsedControls(220, all)]).toEqual(["fullscreen", "devices", "volume-slider"]);
-    expect([...collapsedControls(150, all)]).toEqual(["fullscreen", "devices", "volume-slider", "now-playing"]);
+    expect([...collapsedControls(330, all)]).toEqual(["now-playing"]);
+    expect([...collapsedControls(290, all)]).toEqual(["now-playing", "fullscreen"]);
+    expect([...collapsedControls(250, all)]).toEqual(["now-playing", "fullscreen", "devices"]);
+    expect([...collapsedControls(220, all)]).toEqual(["now-playing", "fullscreen", "devices", "volume-slider"]);
     // Lyrics, Queue, Mute and More always stay.
     expect(controlsWidth(collapsedControls(10, all), all)).toBe(4 * 32 + 4 + 2 * 10 + 0 + 0);
   });
 
   it("skip what isn't there, and collapse nothing before the width is known", () => {
-    expect([...collapsedControls(290, { video: false, devices: false })]).toEqual(["fullscreen"]);
-    expect([...collapsedControls(140, { video: true, devices: false })]).toEqual(["fullscreen", "volume-slider", "now-playing", "video"]);
+    expect([...collapsedControls(290, { video: false, devices: false })]).toEqual(["now-playing"]);
+    expect([...collapsedControls(140, { video: true, devices: false })]).toEqual(["now-playing", "fullscreen", "volume-slider", "video"]);
     expect(collapsedControls(Number.POSITIVE_INFINITY, all).size).toBe(0);
     expect(collapsedControls(0, all).size).toBe(0);
   });
@@ -40,11 +40,15 @@ describe("the Visualizer's button in the bar", () => {
 
   it("is the last to move into More, and only when it's there", () => {
     expect([...collapsedControls(378, withViz)]).toEqual([]);
-    expect([...collapsedControls(370, withViz)]).toEqual(["fullscreen"]);
-    expect([...collapsedControls(220, withViz)]).toEqual(["fullscreen", "devices", "volume-slider", "now-playing"]);
-    expect([...collapsedControls(180, withViz)]).toEqual(["fullscreen", "devices", "volume-slider", "now-playing", "visualizer"]);
-    expect([...collapsedControls(330, all)]).toEqual(["fullscreen"]);
+    expect([...collapsedControls(370, withViz)]).toEqual(["now-playing"]);
+    expect([...collapsedControls(220, withViz)]).toEqual(["now-playing", "fullscreen", "devices", "volume-slider"]);
+    expect([...collapsedControls(180, withViz)]).toEqual(["now-playing", "fullscreen", "devices", "volume-slider", "visualizer"]);
+    expect([...collapsedControls(330, all)]).toEqual(["now-playing"]);
     expect(controlsWidth(collapsedControls(10, withViz), withViz)).toBe(controlsWidth(collapsedControls(10, all), all));
+  });
+
+  it("leaves Full screen in the row beside it in a 1280 px window (about 350 px for these controls)", () => {
+    expect([...collapsedControls(350, withViz)]).toEqual(["now-playing"]);
   });
 
   it("stays in the row at the narrowest bar (a 768 px window leaves about 200 px for these controls)", () => {
