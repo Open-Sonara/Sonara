@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-23
+
 ### Added
 - **Scrollbars can be hidden:** Settings → Appearance → Customize → Effects → Scrollbars has a third choice, Hidden. The page, the side panel and lists show no scrollbar, and you still scroll them with the mouse wheel, the touchpad, the keyboard or touch. Themes can choose it too (`effects.scrollbars: "hidden"`).
 
